@@ -10,7 +10,7 @@
     <packaging>jar</packaging>
 
     <name>SimpMC-IPCheck</name>
-    <description>Player IP records, alt-account detection, IP rules and optional geo lookup for Folia 26.1.2+.</description>
+    <description>基于 AuthMe 历史 IP 的规则、机房与代理校验（Paper 26.1.2+）。</description>
 
     <licenses>
         <license>
