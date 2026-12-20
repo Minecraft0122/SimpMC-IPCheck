@@ -12,6 +12,14 @@
     <name>SimpMC-IPCheck</name>
     <description>Player IP records, alt-account detection, IP rules and optional geo lookup for Folia 26.1.2+.</description>
 
+    <licenses>
+        <license>
+            <name>GNU Affero General Public License v3.0</name>
+            <url>https://www.gnu.org/licenses/agpl-3.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

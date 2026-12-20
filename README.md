@@ -1,0 +1,81 @@
+# SimpMC-IPCheck
+
+基于 **AuthMe 历史 IP** 的进服校验插件：拦截机房 / VPS / 云主机、代理 / VPN、非允许地区，以及手动维护的 IP 黑白名单。
+
+适用于 **Paper 26.1.2+ / Java 25**。
+
+## 主要能力
+
+- **历史 IP 校验**：读取 AuthMe 的注册 IP（首次登录）与最近登录 IP，注册时就不合规的账号即使换网也无法进入
+- **机房 / 代理库（离线）**：内置 75 个数据源、约 1.2 MB 网段，含国内外云厂商、长尾机房、防弹机房、Tor / VPN，登录判定不产生任何网络请求
+- **国家 / 地区限制**：默认只允许中国大陆（内置 CN / HK / MO / TW 网段，来自 APNIC）
+- **代理检测 API（可选）**：IPHub、ProxyRadar、proxycheck.io、isproxyip、ipinfo（含 Lite 套餐）、Cloudflare Radar(ASN)，支持多渠交叉校验
+- **IP 黑白名单**：支持 CIDR、临时 / 永久、理由与操作人
+- **玩家白名单**：`whitelist.yml` 独立维护，也可用命令增删，被放行的请求仍会记录并标记
+- **审计与记录**：查询审计、进服拦截记录、AuthMe 全库扫描结果
+- **归属地查询（可选）**：ip-api.com，默认关闭
+
+## 安装
+
+1. 把 `SimpMC-IPCheck-1.0.0.jar` 放进 `plugins/`
+2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
+3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
+
+## 命令
+
+主命令 `/ipcheck`，别名 `/ipc`、`/ip`。中文子命令同样可用。
+
+| 命令 | 说明 | 权限 |
+|---|---|---|
+| `/ipcheck <玩家>` | 注册 IP、最近登录 IP、当前 IP、归属地 | `ipcheck.query` |
+| `/ipcheck alts <玩家>` | 同 IP / 同网段的其他账号 | `ipcheck.alts` |
+| `/ipcheck ip <IP>` | 最近登录使用该 IP 的账号 | `ipcheck.query` |
+| `/ipcheck check <IP>` | 机房库、IP 规则、国家、代理 API 逐项检查 | `ipcheck.query` |
+| `/ipcheck scan` | 扫描 AuthMe 全部账号的历史 IP | `ipcheck.scan` |
+| `/ipcheck findings [页码]` | 查看扫描命中结果 | `ipcheck.scan` |
+| `/ipcheck attempts [页码]` | 查看进服拦截记录（含白名单放行） | `ipcheck.audit` |
+| `/ipcheck rules [页码]` | 查看 IP 黑白名单 | `ipcheck.rules` |
+| `/ipcheck block <IP或CIDR> [时长] [理由]` | 加入黑名单，时长如 `perm` / `7d` | `ipcheck.rules` |
+| `/ipcheck unblock <IP或CIDR>` | 移出黑名单 | `ipcheck.rules` |
+| `/ipcheck allow <IP或CIDR> [理由]` | 加入 IP 白名单 | `ipcheck.rules` |
+| `/ipcheck unallow <IP或CIDR>` | 移出 IP 白名单 | `ipcheck.rules` |
+| `/ipcheck whitelist add\|remove\|list [玩家]` | 玩家白名单（绕过检查但仍记录） | `ipcheck.whitelist` |
+| `/ipcheck audit [页码]` | 查看查询审计 | `ipcheck.audit` |
+| `/ipcheck geo <IP>` | 归属地查询（需开启 `geo.enabled`） | `ipcheck.geo` |
+| `/ipcheck reload` | 重载配置、消息、名单与数据快照 | `ipcheck.admin.reload` |
+
+其他权限：`ipcheck.notify`（接收同 IP 提醒）、`ipcheck.bypass`（登录时跳过检查）、`ipcheck.*`（全部）。
+
+## 配置要点
+
+- `rules.check-registration-ip`：是否用 AuthMe 注册 IP 做历史校验（默认开）
+- `country.enabled` / `country.allowed`：国家限制，默认只允许 `CN`
+- `datacenter.block-providers`：默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
+- `datacenter.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像
+- `reputation.*`：六个检测渠道的密钥与开关；`min-confirmations` 控制几渠一致才拦截，`stop-on-block` 命中即停以省额度
+- 玩家白名单在独立的 `whitelist.yml`
+
+所有配置项、消息文本均为中文注释，升级时新配置项会自动追加到文件末尾。
+
+## 数据来源
+
+- [rezmoss/cloud-provider-ip-addresses](https://github.com/rezmoss/cloud-provider-ip-addresses)（CC0-1.0）：67 个云 / CDN / VPN 数据源
+- [Cloudflare 公开接口](https://api.cloudflare.com/client/v4/ips)：Cloudflare 边缘段与 JD 云段
+- [RIPEstat](https://stat.ripe.net)：中国云厂商、长尾机房、防弹机房的 BGP 宣告（网易、字节、腾讯、金山云、UCloud、淘宝 CDN、Aeza、M247、靠谱云、FlokiNET、xTom 等）
+- [APNIC delegated stats](https://ftp.apnic.net/stats/apnic/delegated-apnic-latest)：国家 / 地区网段
+
+## 构建
+
+```powershell
+# 刷新数据快照后打包（需要能访问上游）
+powershell -File tools\build.ps1
+
+# 纯离线打包
+powershell -File tools\build.ps1 -SkipData -Offline
+```
+
+产物：`target/SimpMC-IPCheck-1.0.0.jar`
+
+## 许可
+
+[GNU Affero General Public License v3.0](LICENSE)
