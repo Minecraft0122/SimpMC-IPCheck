@@ -1,0 +1,223 @@
+package cn.simpmc.ipcheck.reputation;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+import cn.simpmc.ipcheck.rules.ReputationGuard;
+import cn.simpmc.ipcheck.storage.ReputationStore;
+import cn.simpmc.ipcheck.util.IpUtil;
+
+/**
+ * Caches provider verdicts and answers login checks from memory only, so a slow
+ * or rate-limited API never delays a login. Live lookups run on one paced
+ * background thread and refresh the cache for the next connection.
+ */
+public final class ReputationService implements ReputationGuard, AutoCloseable {
+    public record Config(List<ReputationProvider> providers, ReputationPolicy policy, long cacheSeconds,
+                         long requestIntervalMs, boolean stopOnBlock) {
+    }
+
+    private record Cached(ReputationResult result, long fetchedAt) {
+    }
+
+    private final Logger logger;
+    private final ReputationStore store;
+    private final HttpClient http;
+    private final ExecutorService executor;
+    private final AtomicLong lastRequestAt = new AtomicLong();
+    private final Map<String, Map<String, Cached>> memory = new ConcurrentHashMap<>();
+    private volatile Config config = new Config(List.of(), ReputationPolicy.none(), 0L, 0L, true);
+
+    public ReputationService(Logger logger, ReputationStore store) {
+        this.logger = logger;
+        this.store = store;
+        this.http = HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+        this.executor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "IPCheck-Reputation");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    public void apply(Config replacement) {
+        this.config = replacement;
+    }
+
+    public Config config() {
+        return config;
+    }
+
+    public ReputationPolicy policy() {
+        return config.policy();
+    }
+
+    /**
+     * Country reported by any cached verdict for this address. Used as a fallback
+     * when the bundled country table does not know the address.
+     */
+    public Optional<String> countryOf(String ip) {
+        Map<String, Cached> cached = memory.get(ip);
+        if (cached == null) {
+            return Optional.empty();
+        }
+        for (Cached entry : cached.values()) {
+            String code = entry.result().countryCode();
+            if (code != null && !code.isBlank()) {
+                return Optional.of(code.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Loads the durable cache into memory; must run after the database is ready. */
+    public void preload() {
+        try {
+            for (ReputationStore.Entry entry : store.all().join()) {
+                remember(entry.ip(), entry.result(), entry.fetchedAt());
+            }
+        } catch (RuntimeException exception) {
+            logger.log(Level.WARNING, "代理检测缓存预加载失败", exception);
+        }
+    }
+
+    @Override
+    public Optional<ReputationVerdict> deny(InetAddress address) {
+        Config current = config;
+        if (!current.policy().active()) {
+            return Optional.empty();
+        }
+        Map<String, Cached> cached = memory.get(IpUtil.normalize(address));
+        if (cached == null) {
+            return Optional.empty();
+        }
+        return current.policy().evaluate(cached.values().stream().map(Cached::result).toList())
+                .map(verdict -> new ReputationVerdict(verdict.provider(), verdict.reason()));
+    }
+
+    /** Live lookup against every configured provider, reusing fresh cache entries unless forced. */
+    public CompletableFuture<List<ReputationResult>> lookup(String ip, boolean force) {
+        Config current = config;
+        if (current.providers().isEmpty()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return CompletableFuture.supplyAsync(() -> lookupBlocking(ip, force, current), executor);
+    }
+
+    public void warm(String ip) {
+        lookup(ip, false).exceptionally(throwable -> {
+            logger.log(Level.FINE, "代理检测预热失败：" + ip, throwable);
+            return List.of();
+        });
+    }
+
+    private List<ReputationResult> lookupBlocking(String ip, boolean force, Config current) {
+        List<ReputationResult> results = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (ReputationProvider provider : current.providers()) {
+            Map<String, Cached> perIp = memory.get(ip);
+            Cached cached = perIp == null ? null : perIp.get(provider.name());
+            if (!force && cached != null && fresh(cached.fetchedAt(), current, now)) {
+                results.add(cached.result());
+                continue;
+            }
+            pace(current.requestIntervalMs());
+            try {
+                HttpResponse<String> response = http.send(provider.request(ip),
+                        HttpResponse.BodyHandlers.ofString());
+                int status = response.statusCode();
+                if (status == 200) {
+                    Optional<ReputationResult> parsed = provider.parse(ip, response.body());
+                    if (parsed.isPresent()) {
+                        results.add(parsed.get());
+                        remember(ip, parsed.get(), now);
+                        store.put(ip, parsed.get(), now);
+                        if (shouldStopEarly(current, results)) {
+                            break;
+                        }
+                        continue;
+                    }
+                } else if (status == 429) {
+                    logger.warning(provider.name() + " 触发限流，继续使用缓存结果。");
+                } else if (status == 401 || status == 403) {
+                    logger.warning(provider.name() + " 拒绝了 API 密钥（HTTP " + status
+                            + "），请检查对应配置项。");
+                } else {
+                    logger.log(Level.FINE, provider.name() + " 返回 HTTP " + status + "：" + ip);
+                }
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return results;
+            } catch (IOException | RuntimeException exception) {
+                logger.log(Level.FINE, provider.name() + " 查询失败：" + ip, exception);
+            }
+            if (cached != null) {
+                results.add(cached.result());
+                if (shouldStopEarly(current, results)) {
+                    break;
+                }
+            }
+        }
+        return results;
+    }
+
+    /** Skips the remaining providers once a single-source decision is certain. */
+    private static boolean shouldStopEarly(Config config, List<ReputationResult> results) {
+        return config.stopOnBlock()
+                && config.policy().minConfirmations() <= 1
+                && config.policy().evaluate(results).isPresent();
+    }
+
+    private void remember(String ip, ReputationResult result, long fetchedAt) {
+        memory.computeIfAbsent(ip, key -> new ConcurrentHashMap<>())
+                .put(result.provider(), new Cached(result, fetchedAt));
+    }
+
+    private static boolean fresh(long fetchedAt, Config current, long now) {
+        return current.cacheSeconds() > 0L && now - fetchedAt < current.cacheSeconds() * 1000L;
+    }
+
+    private void pace(long interval) {
+        if (interval <= 0L) {
+            return;
+        }
+        while (true) {
+            long last = lastRequestAt.get();
+            long now = System.currentTimeMillis();
+            long wait = last + interval - now;
+            if (wait <= 0L) {
+                if (lastRequestAt.compareAndSet(last, now)) {
+                    return;
+                }
+                continue;
+            }
+            try {
+                Thread.sleep(wait);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+}

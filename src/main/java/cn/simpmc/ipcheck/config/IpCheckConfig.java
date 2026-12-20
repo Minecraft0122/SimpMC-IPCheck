@@ -1,0 +1,163 @@
+package cn.simpmc.ipcheck.config;
+
+import org.bukkit.configuration.file.FileConfiguration;
+
+/** Immutable snapshot of config.yml. */
+public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Alts alts,
+                            boolean blacklistEnabled, boolean whitelistEnabled, Datacenter datacenter,
+                            Reputation reputation, Country country, Audit audit, Geo geo, String consoleName) {
+
+    public static final String DEFAULT_ENDPOINT =
+            "http://ip-api.com/json/%ip%?fields=status,country,regionName,city,isp,as,proxy,hosting,query";
+
+    public record Alts(boolean alertEnabled, int alertThreshold, boolean alertConsole) {
+    }
+
+    public record Audit(boolean enabled, int retentionDays, boolean recordAttempts) {
+    }
+
+    public record Datacenter(boolean enabled, java.util.List<String> blockProviders,
+                             java.util.List<Integer> blockAsns, Update update) {
+        public record Update(boolean enabled, int intervalHours, String baseUrl, boolean cloudflare,
+                             int timeoutSeconds, java.util.List<String> fallbackUrls) {
+        }
+    }
+
+    public record Reputation(boolean enabled, long cacheSeconds, long requestIntervalMs,
+                             boolean blockProxy, boolean blockVpn, boolean blockHosting, boolean blockTor,
+                             boolean blockPublicProxy, java.util.List<Integer> blockAsns,
+                             int minConfirmations, boolean stopOnBlock,
+                             Provider iphub, Provider proxyradar, Provider cloudflareAsn,
+                             Provider proxycheck, Provider isproxyip, IpInfo ipinfo) {
+        public record Provider(boolean enabled, String apiKey) {
+        }
+
+        /** ipinfo.io: the Lite plan has no privacy/asn objects, paid plans do. */
+        public record IpInfo(boolean enabled, String token, boolean lite) {
+        }
+    }
+
+    /** Only addresses allocated to these countries may log in. */
+    public record Country(boolean enabled, java.util.List<String> allowed) {
+    }
+
+    public static final java.util.List<String> DEFAULT_BLOCK_PROVIDERS = java.util.List.of(
+            "tor", "mullvad", "hetzner", "ovhcloud", "contabo", "digitalocean", "vultr", "linode",
+            "scaleway", "upcloud", "leaseweb", "tencent", "alibaba", "baidu", "netease", "bytedance",
+            "ucloud", "alibaba-cdn", "kingsoft", "hosting-extra", "bulletproof", "aws", "azure");
+
+    /** Cloud and corporate ASNs that are commonly behind proxy/alt-account abuse. */
+    public static final java.util.List<Integer> DEFAULT_BLOCK_ASNS = java.util.List.of(
+            8075, 16509, 14618, 37963, 45102, 132203, 45090, 38365, 55967, 45062, 396986, 138699);
+
+    /** Mirrors tried in order when the primary dataset host is unreachable. */
+    public static final java.util.List<String> DEFAULT_FALLBACK_URLS = java.util.List.of(
+            "https://cdn.jsdelivr.net/gh/rezmoss/cloud-provider-ip-addresses@main",
+            "https://gcore.jsdelivr.net/gh/rezmoss/cloud-provider-ip-addresses@main");
+
+    public record Geo(boolean enabled, String endpoint, int timeoutMs, long cacheSeconds,
+                      long requestIntervalMs) {
+    }
+
+    public static IpCheckConfig from(FileConfiguration config) {
+        String databaseFile = config.getString("storage.database-file", "ipcheck.db");
+        boolean checkRegistrationIp = config.getBoolean("rules.check-registration-ip", true);
+        boolean blacklistEnabled = config.getBoolean("rules.blacklist-enabled", true);
+        boolean whitelistEnabled = config.getBoolean("rules.whitelist.enabled", false);
+
+        java.util.List<String> blockProviders = config.contains("datacenter.block-providers")
+                ? config.getStringList("datacenter.block-providers")
+                : DEFAULT_BLOCK_PROVIDERS;
+        java.util.List<Integer> blockAsns = config.contains("datacenter.block-asns")
+                ? config.getIntegerList("datacenter.block-asns")
+                : java.util.List.of();
+        String baseUrl = config.getString("datacenter.update.base-url",
+                "https://raw.githubusercontent.com/rezmoss/cloud-provider-ip-addresses/main");
+        java.util.List<String> fallbackUrls = config.contains("datacenter.update.fallback-urls")
+                ? config.getStringList("datacenter.update.fallback-urls")
+                : DEFAULT_FALLBACK_URLS;
+        Datacenter.Update update = new Datacenter.Update(
+                config.getBoolean("datacenter.update.enabled", true),
+                Math.max(1, config.getInt("datacenter.update.interval-hours", 24)),
+                baseUrl == null || baseUrl.isBlank()
+                        ? "https://raw.githubusercontent.com/rezmoss/cloud-provider-ip-addresses/main"
+                        : baseUrl.trim(),
+                config.getBoolean("datacenter.update.cloudflare", true),
+                Math.max(3, config.getInt("datacenter.update.timeout-seconds", 8)),
+                java.util.List.copyOf(fallbackUrls));
+        Datacenter datacenter = new Datacenter(
+                config.getBoolean("datacenter.enabled", true), blockProviders, blockAsns, update);
+
+        java.util.List<Integer> reputationAsns = config.contains("reputation.block-asns")
+                ? config.getIntegerList("reputation.block-asns")
+                : DEFAULT_BLOCK_ASNS;
+        Reputation reputation = new Reputation(
+                config.getBoolean("reputation.enabled", true),
+                Math.max(0L, config.getLong("reputation.cache-seconds", 43200L)),
+                Math.max(0L, config.getLong("reputation.request-interval-ms", 1000L)),
+                config.getBoolean("reputation.block-proxy", true),
+                config.getBoolean("reputation.block-vpn", true),
+                config.getBoolean("reputation.block-hosting", false),
+                config.getBoolean("reputation.block-tor", true),
+                config.getBoolean("reputation.block-public-proxy", true),
+                reputationAsns,
+                Math.max(1, config.getInt("reputation.min-confirmations", 1)),
+                config.getBoolean("reputation.stop-on-block", true),
+                new Reputation.Provider(config.getBoolean("reputation.iphub.enabled", false),
+                        config.getString("reputation.iphub.api-key", "")),
+                new Reputation.Provider(config.getBoolean("reputation.proxyradar.enabled", false),
+                        config.getString("reputation.proxyradar.api-key", "")),
+                new Reputation.Provider(config.getBoolean("reputation.cloudflare-asn.enabled", false),
+                        config.getString("reputation.cloudflare-asn.api-token", "")),
+                new Reputation.Provider(config.getBoolean("reputation.proxycheck.enabled", false),
+                        config.getString("reputation.proxycheck.api-key", "")),
+                new Reputation.Provider(config.getBoolean("reputation.isproxyip.enabled", false),
+                        config.getString("reputation.isproxyip.api-key", "")),
+                new Reputation.IpInfo(config.getBoolean("reputation.ipinfo.enabled", false),
+                        config.getString("reputation.ipinfo.api-token", ""),
+                        "lite".equalsIgnoreCase(config.getString("reputation.ipinfo.plan", "full"))));
+
+        Alts alts = new Alts(
+                config.getBoolean("alts.alert.enabled", true),
+                Math.max(1, config.getInt("alts.alert.threshold", 2)),
+                config.getBoolean("alts.alert.console", true));
+
+        java.util.List<String> allowedCountries = config.contains("country.allowed")
+                ? config.getStringList("country.allowed")
+                : java.util.List.of("CN");
+        Country country = new Country(
+                config.getBoolean("country.enabled", true),
+                java.util.List.copyOf(allowedCountries));
+
+        Audit audit = new Audit(
+                config.getBoolean("audit.enabled", true),
+                Math.max(0, config.getInt("audit.retention-days", 180)),
+                config.getBoolean("audit.record-attempts", true));
+
+        String endpoint = config.getString("geo.endpoint", DEFAULT_ENDPOINT);
+        Geo geo = new Geo(
+                config.getBoolean("geo.enabled", false),
+                endpoint == null || endpoint.isBlank() ? DEFAULT_ENDPOINT : endpoint,
+                Math.max(500, config.getInt("geo.timeout-ms", 3000)),
+                Math.max(0L, config.getLong("geo.cache-seconds", 86400L)),
+                Math.max(0L, config.getLong("geo.request-interval-ms", 1200L)));
+
+        String consoleName = config.getString("console-name", "Console");
+        return new IpCheckConfig(
+                databaseFile == null || databaseFile.isBlank() ? "ipcheck.db" : databaseFile,
+                checkRegistrationIp,
+                alts,
+                blacklistEnabled,
+                whitelistEnabled,
+                datacenter,
+                reputation,
+                country,
+                audit,
+                geo,
+                consoleName == null || consoleName.isBlank() ? "Console" : consoleName);
+    }
+
+    public long auditRetentionMillis() {
+        return audit.retentionDays() * 86_400_000L;
+    }
+}

@@ -1,0 +1,122 @@
+prefix: '&8[&bIP&8] &r'
+no-permission: '&c你没有权限执行这个操作。'
+player-not-found: '&cAuthMe 中没有玩家 &e%player%&c 的记录。'
+authme-unavailable: '&cAuthMe API 不可用，IP 检查已停用。'
+database-error: '&c数据操作失败：&e%reason%'
+page-footer: '&7第 &e%page%&7/&e%pages%&7 页 &8| &7输入 &e%command% %next% &7查看下一页'
+
+help-header: '&8&m----------------&r &bIP-Check &8&m----------------'
+help-query: '&e/ipcheck <玩家> &7- 查看 AuthMe 中的注册 IP、最近登录 IP'
+help-alts: '&e/ipcheck alts <玩家> &7- 查找使用同一 IP 的其他账号'
+help-ip: '&e/ipcheck ip <IP> &7- 查看最近登录使用该 IP 的账号'
+help-check: '&e/ipcheck check <IP> &7- 检查 IP 的机房段、IP 规则与代理 API 结果'
+help-scan: '&e/ipcheck scan &7- 扫描 AuthMe 全部账号的历史 IP'
+help-findings: '&e/ipcheck findings [页码] &7- 查看扫描命中的账号'
+help-attempts: '&e/ipcheck attempts [页码] &7- 查看进服拦截记录（含白名单放行）'
+help-rules: '&e/ipcheck rules [页码] &7- 查看 IP 黑白名单'
+help-block: '&e/ipcheck block <IP或CIDR> [时长] [理由] &7- 加入黑名单'
+help-unblock: '&e/ipcheck unblock <IP或CIDR> &7- 移出黑名单'
+help-allow: '&e/ipcheck allow <IP或CIDR> [理由] &7- 加入 IP 白名单（规则）'
+help-unallow: '&e/ipcheck unallow <IP或CIDR> &7- 移出 IP 白名单（规则）'
+help-whitelist: '&e/ipcheck whitelist <add|remove|list> [玩家] &7- 玩家白名单（绕过检查但仍记录）'
+help-audit: '&e/ipcheck audit [页码] &7- 查看查询审计'
+help-geo: '&e/ipcheck geo <IP> &7- 查询归属地/机房信息'
+help-reload: '&e/ipcheck reload &7- 重载配置、消息与名单'
+
+info-header: '&8=== &b%player% &8==='
+info-uuid: '&7UUID: &f%uuid%'
+info-registered: '&7注册时间: &f%time%'
+info-registration-ip: '&7注册 IP（首次登录）: &f%ip%'
+info-last-login: '&7最近登录: &f%time% &8| &7IP &f%ip%'
+info-current-ip: '&7当前连接 IP: &f%ip%'
+info-unknown: '&7-'
+info-geo: '&8  &7%country% %region% %city% &8| &7%isp% &8| &7机房:%hosting% 代理:%proxy%'
+
+alts-header: '&8=== &b%player% &8的关联账号 ==='
+alts-empty: '&7没有找到使用相同 IP 的其他账号。'
+alts-line: '&8- &f%player% &7IP &f%ip%'
+
+ip-header: '&8=== &b%ip% &8最近登录的账号 ==='
+ip-empty: '&7没有账号最近使用过这个 IP。'
+ip-line: '&8- &f%player%'
+
+check-header: '&8=== &b%ip% &8==='
+check-provider: '&7内置机房/代理库: &f%provider% &8(&e%state%&8)'
+check-provider-none: '&7不在内置机房/代理库中。'
+check-asns: '&7关联 ASN: &f%asns%'
+check-state-blocked: '已阻止'
+check-state-allowed: '未阻止'
+check-rule: '&7命中 IP 规则: &f%cidr% &7(%reason%)'
+check-rule-none: '&7未命中 IP 规则。'
+check-reputation-none: '&7未启用代理检测 API，或没有配置密钥。'
+check-reputation: '&8- &e%provider% &7proxy:%proxy% vpn:%vpn% hosting:%hosting% tor:%tor% &8| &7ASN %asn% &8| &7%detail%'
+check-reputation-blocked: '&c交叉校验：&f%count%&c 个渠道命中（阈值 %min%）&7，首个：&e%provider% &7(%reason%)'
+check-reputation-allowed: '&a交叉校验：命中渠道数未达到阈值 %min%，不拦截。'
+check-country: '&7国家/地区: &f%country% &8(&e%state%&8)'
+check-country-unknown: '&7国家/地区: &f未知 &8(&e%state%&8)'
+check-country-allowed: '允许'
+check-country-blocked: '不在允许列表'
+
+scan-running: '&7上一次扫描还在进行中，请稍候。'
+scan-started: '&7正在扫描 AuthMe 账号，完成后会在聊天栏通知你…'
+scan-done: '&a扫描完成：账号 &f%accounts%&a，IP &f%ips%&a，命中 &e%findings%&a 条，用时 &f%seconds% &a秒。'
+findings-header: '&8=== &bAuthMe 扫描结果 &8=== &7共 %total% 条 &8| &7第 %page%/%pages% 页'
+findings-empty: '&7没有命中记录，或还没有扫描过。'
+findings-line: '&8- &f%player% &7IP &f%ip% &8[&e%source%&8] &7%kind% &8| %detail%'
+findings-source-register: '注册IP'
+findings-source-last: '最近登录'
+
+attempts-header: '&8=== &b进服拦截记录 &8=== &7共 %total% 条'
+attempts-empty: '&7暂无拦截记录。'
+attempts-line: '&8[&7%time%&8] &f%player% &7IP &f%ip% &8[&e%source%&8] &7%kind% &8| %detail% &a%bypass%'
+attempts-bypassed: '&a[白名单放行]'
+attempts-source-register: '注册IP'
+attempts-source-current: '当前IP'
+
+whitelist-added: '&a已加入白名单：&f%player%'
+whitelist-exists: '&7该玩家已在白名单中：&f%player%'
+whitelist-removed: '&a已移出白名单：&f%player%'
+whitelist-not-found: '&7白名单中没有 &f%player%&7。'
+whitelist-list-header: '&8=== &b玩家白名单 &8=== &7共 %total% 条'
+whitelist-list-empty: '&7白名单为空，用 &e/ipcheck whitelist add <玩家> &7添加。'
+whitelist-list-line: '&8- &f%player%'
+
+rules-header: '&8=== &bIP 规则 &8=== &7黑名单 %blacklist% 条 / 白名单 %whitelist% 条'
+rules-empty: '&7当前没有任何规则。'
+rules-line: '&8- &f%cidr% &8[&e%type%&8] &7%reason% &8| 到期 %expires% &8| %created_by%'
+rules-blacklist-disabled: '&7注意：config.yml 里的黑名单总开关是关闭的，这条规则暂不生效。'
+rules-whitelist-disabled: '&7注意：config.yml 里未开启白名单模式，这条规则暂不生效。'
+type-blacklist: '黑名单'
+type-whitelist: '白名单'
+expires-permanent: '永久'
+rule-added: '&a已添加规则：&e%cidr% &7(%type%)'
+rule-removed: '&a已移除规则：&e%cidr% &7(%type%)'
+rule-not-found: '&c没有找到规则 &e%cidr%&c。'
+rule-invalid-cidr: '&c无效的 IP 或 CIDR：&e%value%'
+duration-invalid: '&c无效的时长，请使用 &eperm&c、&e30m&c、&e12h&c、&e7d&c 这样的格式。'
+
+audit-header: '&8=== &bIP 查询审计 &8==='
+audit-empty: '&7暂无审计记录。'
+audit-line: '&8[&7%time%&8] &e%actor% &7%action% &f%target% &7%detail%'
+
+geo-header: '&8=== &b%ip% &8==='
+geo-disabled: '&7归属地查询未启用（config.yml 中的 geo.enabled）。'
+geo-unavailable: '&7查询失败或没有结果。'
+geo-line: '&7国家: &f%country% &7地区: &f%region% &7城市: &f%city%'
+geo-isp-line: '&7运营商: &f%isp% &7ASN: &f%asn%'
+geo-flags-line: '&7代理/VPN: &f%proxy% &7机房: &f%hosting%'
+
+# 被拒绝时显示给玩家的提示，可通过 %ip% %rule% %reason% %provider% %country% %allowed% %contact% 组合
+contact: '&7如需申诉，请联系服务器管理员并说明你的网络情况。'
+login-denied-blacklist: "&c你的 IP 已被列入黑名单，无法进入本服务器。\n&7你的 IP：&f%ip%\n&7命中规则：&f%rule%\n&7原因：&f%reason%\n%contact%"
+login-denied-whitelist: "&c本服务器启用了 IP 白名单，你的 IP 不在名单内。\n&7你的 IP：&f%ip%\n&7涉及规则：&f%rule%\n%contact%"
+login-denied-history-blacklist: "&c你注册时使用的 IP 已被列入黑名单，因此本次登录被拒绝。\n&7注册 IP：&f%ip%\n&7命中规则：&f%rule%\n&7原因：&f%reason%\n&8限制针对注册 IP，现在更换网络也无法进入。\n%contact%"
+login-denied-history-whitelist: "&c你注册时使用的 IP 不在白名单内，因此本次登录被拒绝。\n&7注册 IP：&f%ip%\n&7涉及规则：&f%rule%\n%contact%"
+login-denied-datacenter: "&c本服务器不允许使用机房 / VPS / 云主机 IP 进入。\n&7你的 IP：&f%ip%\n&7检测到的网络：&f机房 / IDC&7（&e%provider%&7）\n&8提示：请改用家庭宽带网络后重试。\n%contact%"
+login-denied-history-datacenter: "&c你注册时使用的是机房 / VPS IP，因此本次登录被拒绝。\n&7注册 IP：&f%ip%\n&7检测到的网络：&f机房 / IDC&7（&e%provider%&7）\n&8限制针对注册 IP，现在更换网络也无法进入。\n%contact%"
+login-denied-reputation: "&c本服务器不允许使用代理 / VPN 进入。\n&7你的 IP：&f%ip%\n&7检测结果：&f%provider%&7（%reason%）\n&8提示：请关闭代理 / VPN 后重试。\n%contact%"
+login-denied-history-reputation: "&c你注册时使用的 IP 被判定为代理 / VPN，因此本次登录被拒绝。\n&7注册 IP：&f%ip%\n&7检测结果：&f%provider%&7（%reason%）\n&8限制针对注册 IP，现在关闭代理也无法进入。\n%contact%"
+login-denied-country: "&c本服务器仅允许来自以下地区的 IP 登录：&f%allowed%\n&7你的 IP：&f%ip%\n&7归属地：&f%country%\n%contact%"
+login-denied-history-country: "&c你注册时使用的 IP 不在允许的地区内，因此本次登录被拒绝。\n&7注册 IP：&f%ip%\n&7归属地：&f%country%\n%contact%"
+alert-join: '&e[提醒] &f%player% &7的 IP &f%ip% &7与 &f%count% &7个账号相同：&f%accounts%'
+reload-done: '&a配置、消息与名单已重载。'

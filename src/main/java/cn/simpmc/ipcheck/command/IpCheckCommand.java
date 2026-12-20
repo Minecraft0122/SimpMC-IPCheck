@@ -1,0 +1,790 @@
+package cn.simpmc.ipcheck.command;
+
+import java.net.InetAddress;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.logging.Level;
+import java.util.stream.Collectors;
+
+import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabExecutor;
+import org.bukkit.entity.Player;
+
+import cn.simpmc.ipcheck.IpCheckPlugin;
+import cn.simpmc.ipcheck.authme.AuthMeBridge;
+import cn.simpmc.ipcheck.datacenter.AsnCatalog;
+import cn.simpmc.ipcheck.datacenter.DatacenterDatabase;
+import cn.simpmc.ipcheck.country.CountryDatabase;
+import cn.simpmc.ipcheck.model.AltMatch;
+import cn.simpmc.ipcheck.model.AuditEntry;
+import cn.simpmc.ipcheck.model.AuthProfile;
+import cn.simpmc.ipcheck.model.GeoInfo;
+import cn.simpmc.ipcheck.model.RuleEntry;
+import cn.simpmc.ipcheck.model.RuleType;
+import cn.simpmc.ipcheck.reputation.ReputationResult;
+import cn.simpmc.ipcheck.reputation.ReputationService;
+import cn.simpmc.ipcheck.reputation.ReputationPolicy;
+import cn.simpmc.ipcheck.rules.RulePolicy;
+import cn.simpmc.ipcheck.storage.FindingStore;
+import cn.simpmc.ipcheck.storage.LoginAttemptStore;
+import cn.simpmc.ipcheck.whitelist.WhitelistFile;
+import cn.simpmc.ipcheck.service.Messages;
+import cn.simpmc.ipcheck.util.Cidr;
+import cn.simpmc.ipcheck.util.Chat;
+import cn.simpmc.ipcheck.util.IpUtil;
+
+/** {@code /ipcheck} command tree. All AuthMe and storage work runs off-region. */
+public final class IpCheckCommand implements TabExecutor {
+    private static final int PAGE_SIZE = 10;
+    private static final DateTimeFormatter TIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+    private static final List<String> SUBCOMMANDS = List.of(
+            "help", "alts", "ip", "check", "rules", "block", "unblock", "allow", "unallow", "audit",
+            "geo", "scan", "findings", "attempts", "whitelist", "bypass", "白名单", "reload");
+
+    private final IpCheckPlugin plugin;
+
+    public IpCheckCommand(IpCheckPlugin plugin) {
+        this.plugin = plugin;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        long started = System.nanoTime();
+        try {
+            dispatch(sender, args);
+        } finally {
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+            if (elapsedMs > 50L) {
+                // Anything above this means the region thread was busy elsewhere.
+                plugin.getLogger().warning("命令 /ipcheck " + (args.length == 0 ? "help" : args[0])
+                        + " 的地区线程处理耗时 " + elapsedMs + "ms");
+            }
+        }
+        return true;
+    }
+
+    private void dispatch(CommandSender sender, String[] args) {
+        if (args.length == 0) {
+            sendHelp(sender);
+            return;
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        switch (sub) {
+            case "help", "?", "帮助" -> sendHelp(sender);
+            case "alts", "alt", "小号" -> require(sender, "ipcheck.alts", () -> handleAlts(sender, args));
+            case "ip", "whois", "查询" -> require(sender, "ipcheck.query", () -> handleIp(sender, args));
+            case "check", "检查" -> require(sender, "ipcheck.query", () -> handleCheck(sender, args));
+            case "scan", "扫描" -> require(sender, "ipcheck.scan", () -> handleScan(sender));
+            case "findings", "结果" -> require(sender, "ipcheck.scan", () -> handleFindings(sender, args));
+            case "attempts", "记录" -> require(sender, "ipcheck.audit", () -> handleAttempts(sender, args));
+            case "rules", "名单" -> require(sender, "ipcheck.rules", () -> handleRules(sender, args));
+            case "block", "deny", "封禁" ->
+                    require(sender, "ipcheck.rules", () -> handleAddRule(sender, args, RuleType.BLACKLIST));
+            case "unblock", "解封" ->
+                    require(sender, "ipcheck.rules", () -> handleRemoveRule(sender, args, RuleType.BLACKLIST));
+            case "allow", "ipallow", "IP白名单" ->
+                    require(sender, "ipcheck.rules", () -> handleAddRule(sender, args, RuleType.WHITELIST));
+            case "unallow", "ipunallow", "取消IP白名单" ->
+                    require(sender, "ipcheck.rules", () -> handleRemoveRule(sender, args, RuleType.WHITELIST));
+            case "bypass", "whitelist", "白名单" ->
+                    require(sender, "ipcheck.whitelist", () -> handleWhitelist(sender, args));
+            case "audit", "审计" -> require(sender, "ipcheck.audit", () -> handleAudit(sender, args));
+            case "geo", "归属地" -> require(sender, "ipcheck.geo", () -> handleGeo(sender, args));
+            case "reload", "重载" -> require(sender, "ipcheck.admin.reload", () -> handleReload(sender));
+            default -> require(sender, "ipcheck.query", () -> handlePlayer(sender, args[0]));
+        }
+    }
+
+    private void require(CommandSender sender, String permission, Runnable action) {
+        if (!sender.hasPermission(permission)) {
+            msg(sender, "no-permission", Map.of());
+            return;
+        }
+        action.run();
+    }
+
+    private void handlePlayer(CommandSender sender, String name) {
+        String currentIp = currentIpOf(name);
+        async(sender, () -> {
+            AuthMeBridge authMe = plugin.authMe();
+            if (authMe == null || !authMe.available()) {
+                msg(sender, "authme-unavailable", Map.of());
+                return;
+            }
+            Optional<AuthProfile> stored = authMe.profile(name);
+            if (stored.isEmpty()) {
+                msg(sender, "player-not-found", Map.of("player", name));
+                return;
+            }
+            AuthProfile profile = stored.get();
+            msg(sender, "info-header", Map.of("player", profile.name()));
+            msg(sender, "info-uuid", Map.of("uuid",
+                    profile.uuid().map(Object::toString).orElse(messages().get("info-unknown"))));
+            msg(sender, "info-registered", Map.of("time", time(profile.registeredAt())));
+            msg(sender, "info-registration-ip", Map.of("ip",
+                    profile.registrationIp().orElse(messages().get("info-unknown"))));
+            msg(sender, "info-last-login", Map.of(
+                    "time", profile.lastLoginAt().map(IpCheckCommand::time).orElse("-"),
+                    "ip", profile.lastLoginIp().orElse("-")));
+            if (currentIp != null) {
+                msg(sender, "info-current-ip", Map.of("ip", currentIp));
+            }
+            profile.registrationIp().ifPresent(ip -> plugin.geoService().cached(ip).join()
+                    .ifPresent(info -> msg(sender, "info-geo", geoPlaceholders(info))));
+            plugin.audit(sender, "查看玩家", profile.name(), profile.registrationIp().orElse("-"));
+        });
+    }
+
+    private void handleAlts(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            plain(sender, "help-alts");
+            return;
+        }
+        String name = args[1];
+        String currentIp = currentIpOf(name);
+        async(sender, () -> {
+            List<AltMatch> matches = plugin.altsNow(name, currentIp);
+            msg(sender, "alts-header", Map.of("player", name));
+            if (matches.isEmpty()) {
+                msg(sender, "alts-empty", Map.of());
+            }
+            for (AltMatch match : matches) {
+                msg(sender, "alts-line", Map.of("player", match.name(), "ip", match.ip()));
+            }
+            plugin.audit(sender, "查询小号", name, "count=" + matches.size());
+        });
+    }
+
+    private void handleIp(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            plain(sender, "help-ip");
+            return;
+        }
+        String ip;
+        try {
+            ip = IpUtil.normalize(args[1]);
+        } catch (IllegalArgumentException exception) {
+            msg(sender, "rule-invalid-cidr", Map.of("value", args[1]));
+            return;
+        }
+        async(sender, () -> {
+            AuthMeBridge authMe = plugin.authMe();
+            if (authMe == null || !authMe.available()) {
+                msg(sender, "authme-unavailable", Map.of());
+                return;
+            }
+            List<String> names = authMe.namesByIp(ip);
+            msg(sender, "ip-header", Map.of("ip", ip));
+            if (names.isEmpty()) {
+                msg(sender, "ip-empty", Map.of());
+            }
+            for (String name : names) {
+                msg(sender, "ip-line", Map.of("player", name));
+            }
+            plugin.audit(sender, "查询IP", ip, "count=" + names.size());
+        });
+    }
+
+    private void handleScan(CommandSender sender) {
+        Optional<CompletableFuture<IpCheckPlugin.ScanResult>> started = plugin.startScan();
+        if (started.isEmpty()) {
+            msg(sender, "scan-running", Map.of());
+            return;
+        }
+        msg(sender, "scan-started", Map.of());
+        started.get().whenComplete((result, error) -> {
+            if (error != null) {
+                plugin.getLogger().log(Level.WARNING, "AuthMe 扫描失败", error);
+                msg(sender, "database-error", Map.of("reason", String.valueOf(error.getMessage())));
+                return;
+            }
+            msg(sender, "scan-done", Map.of(
+                    "accounts", String.valueOf(result.accounts()),
+                    "ips", String.valueOf(result.addresses()),
+                    "findings", String.valueOf(result.findings()),
+                    "seconds", String.format(Locale.ROOT, "%.1f", result.millis() / 1000.0)));
+            plugin.audit(sender, "扫描AuthMe", "-", "findings=" + result.findings());
+        });
+    }
+
+    private void handleFindings(CommandSender sender, String[] args) {
+        async(sender, () -> {
+            int total = plugin.findingStore().count().join();
+            int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
+            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            List<FindingStore.Finding> findings = plugin.findingStore()
+                    .page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
+            msg(sender, "findings-header", Map.of(
+                    "total", String.valueOf(total),
+                    "page", String.valueOf(page),
+                    "pages", String.valueOf(pages)));
+            if (findings.isEmpty()) {
+                msg(sender, "findings-empty", Map.of());
+                return;
+            }
+            List<String> lines = new ArrayList<>();
+            for (FindingStore.Finding finding : findings) {
+                boolean registration = "register".equals(finding.source());
+                lines.add(messages().prefixed("findings-line", Map.of(
+                        "player", finding.name(),
+                        "ip", finding.ip(),
+                        "source", messages().get(registration ? "findings-source-register"
+                                : "findings-source-last"),
+                        "kind", finding.kind(),
+                        "detail", finding.detail())));
+            }
+            sendPage(sender, lines, page, "/ipcheck findings");
+        });
+    }
+
+    private void handleWhitelist(CommandSender sender, String[] args) {
+        String action = args.length < 2 ? "list" : args[1].toLowerCase(Locale.ROOT);
+        WhitelistFile whitelist = plugin.whitelist();
+        if (whitelist == null) {
+            msg(sender, "database-error", Map.of("reason", "白名单尚未加载"));
+            return;
+        }
+        switch (action) {
+            case "add", "添加", "增加" -> {
+                if (args.length < 3) {
+                    plain(sender, "help-whitelist");
+                    return;
+                }
+                String target = args[2];
+                Player online = Bukkit.getPlayerExact(target);
+                String value = online != null ? online.getUniqueId().toString() : target;
+                String label = online != null ? online.getName() : (looksLikeUuid(target) ? null : target);
+                async(sender, () -> {
+                    try {
+                        boolean added = whitelist.add(value, label);
+                        whitelist.save();
+                        plugin.refreshBypassList();
+                        String shown = label == null ? value : label;
+                        msg(sender, added ? "whitelist-added" : "whitelist-exists", Map.of("player", shown));
+                        plugin.audit(sender, "白名单添加", value, shown);
+                    } catch (java.io.IOException exception) {
+                        msg(sender, "database-error", Map.of("reason", "白名单文件写入失败"));
+                        plugin.getLogger().log(Level.WARNING, "白名单文件写入失败", exception);
+                    }
+                });
+            }
+            case "remove", "移除", "删除" -> {
+                if (args.length < 3) {
+                    plain(sender, "help-whitelist");
+                    return;
+                }
+                String target = args[2];
+                async(sender, () -> {
+                    try {
+                        boolean removed = whitelist.remove(target);
+                        if (removed) {
+                            whitelist.save();
+                            plugin.refreshBypassList();
+                            msg(sender, "whitelist-removed", Map.of("player", target));
+                            plugin.audit(sender, "白名单移除", target, "");
+                        } else {
+                            msg(sender, "whitelist-not-found", Map.of("player", target));
+                        }
+                    } catch (java.io.IOException exception) {
+                        msg(sender, "database-error", Map.of("reason", "白名单文件写入失败"));
+                        plugin.getLogger().log(Level.WARNING, "白名单文件写入失败", exception);
+                    }
+                });
+            }
+            default -> {
+                List<WhitelistFile.Entry> entries = whitelist.entries();
+                msg(sender, "whitelist-list-header", Map.of("total", String.valueOf(entries.size())));
+                if (entries.isEmpty()) {
+                    msg(sender, "whitelist-list-empty", Map.of());
+                    return;
+                }
+                List<String> lines = new ArrayList<>();
+                for (WhitelistFile.Entry entry : entries) {
+                    String shown = entry.label() == null || entry.label().isBlank()
+                            ? entry.value()
+                            : entry.label() + " &8(" + entry.value() + "&8)";
+                    lines.add(messages().prefixed("whitelist-list-line", Map.of("player", shown)));
+                }
+                sendPage(sender, lines, parsePage(args, 2), "/ipcheck whitelist list");
+            }
+        }
+    }
+
+    private static boolean looksLikeUuid(String value) {
+        return value.matches("(?i)^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$");
+    }
+
+    private void handleAttempts(CommandSender sender, String[] args) {
+        async(sender, () -> {
+            int total = plugin.loginAttemptStore().count().join();
+            int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
+            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            List<LoginAttemptStore.Attempt> attempts = plugin.loginAttemptStore()
+                    .page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
+            msg(sender, "attempts-header", Map.of("total", String.valueOf(total)));
+            if (attempts.isEmpty()) {
+                msg(sender, "attempts-empty", Map.of());
+                return;
+            }
+            List<String> lines = new ArrayList<>();
+            for (LoginAttemptStore.Attempt attempt : attempts) {
+                String source = switch (attempt.source()) {
+                    case "register" -> messages().get("attempts-source-register");
+                    default -> messages().get("attempts-source-current");
+                };
+                lines.add(messages().prefixed("attempts-line", Map.of(
+                        "time", time(attempt.at()),
+                        "player", attempt.name(),
+                        "ip", attempt.ip(),
+                        "source", source,
+                        "kind", attempt.kind(),
+                        "detail", attempt.detail(),
+                        "bypass", attempt.bypassed() ? messages().get("attempts-bypassed") : "")));
+            }
+            sendPage(sender, lines, page, "/ipcheck attempts");
+        });
+    }
+
+    private void handleRules(CommandSender sender, String[] args) {
+        async(sender, () -> {
+            List<RuleEntry> rules = plugin.ruleStore().list().join();
+            long blacklist = rules.stream().filter(rule -> rule.type() == RuleType.BLACKLIST).count();
+            long whitelist = rules.size() - blacklist;
+            msg(sender, "rules-header", Map.of(
+                    "blacklist", String.valueOf(blacklist),
+                    "whitelist", String.valueOf(whitelist)));
+            if (rules.isEmpty()) {
+                msg(sender, "rules-empty", Map.of());
+                return;
+            }
+            List<String> lines = new ArrayList<>();
+            for (RuleEntry rule : rules) {
+                lines.add(messages().prefixed("rules-line", Map.of(
+                        "cidr", rule.cidr(),
+                        "type", messages().get(rule.type().messageKey()),
+                        "reason", rule.reason().isBlank() ? "-" : rule.reason(),
+                        "expires", rule.permanent() ? messages().get("expires-permanent") : time(rule.expiresAt()),
+                        "created_by", rule.createdBy().isBlank() ? "-" : rule.createdBy())));
+            }
+            sendPage(sender, lines, parsePage(args, 1), "/ipcheck rules");
+        });
+    }
+
+    private void handleCheck(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            plain(sender, "help-check");
+            return;
+        }
+        String ip;
+        try {
+            ip = IpUtil.normalize(args[1]);
+        } catch (IllegalArgumentException exception) {
+            msg(sender, "rule-invalid-cidr", Map.of("value", args[1]));
+            return;
+        }
+        async(sender, () -> {
+            InetAddress address = IpUtil.parse(ip);
+            msg(sender, "check-header", Map.of("ip", ip));
+            DatacenterDatabase database = plugin.datacenterDatabase();
+            Optional<String> provider = database == null ? Optional.empty() : database.providerOf(address);
+            if (provider.isEmpty()) {
+                msg(sender, "check-provider-none", Map.of());
+            } else {
+                boolean blocked = plugin.datacenterGuard().blockedProvider(address).isPresent();
+                msg(sender, "check-provider", Map.of(
+                        "provider", provider.get(),
+                        "state", messages().get(blocked ? "check-state-blocked" : "check-state-allowed")));
+                List<Integer> asns = AsnCatalog.asnsOf(provider.get());
+                if (!asns.isEmpty()) {
+                    msg(sender, "check-asns", Map.of("asns", asns.stream()
+                            .map(asn -> asn + AsnCatalog.ownerOf(asn)
+                                    .map(owner -> " (" + owner + ")").orElse(""))
+                            .collect(Collectors.joining(", "))));
+                }
+            }
+            RulePolicy.Result rule = plugin.policy().evaluate(address, System.currentTimeMillis());
+            if (rule.allowed()) {
+                msg(sender, "check-rule-none", Map.of());
+            } else {
+                msg(sender, "check-rule", Map.of(
+                        "cidr", rule.rule() == null ? "-" : rule.rule().cidr(),
+                        "reason", rule.rule() == null || rule.rule().reason().isBlank()
+                                ? "-" : rule.rule().reason()));
+            }
+            CountryDatabase countries = plugin.countryDatabase();
+            Optional<String> country = countries == null ? Optional.empty() : countries.countryOf(address);
+            boolean countryAllowed = plugin.countryGuard().blockedCountry(address).isEmpty();
+            String countryState = messages().get(countryAllowed ? "check-country-allowed" : "check-country-blocked");
+            msg(sender, country.isPresent() ? "check-country" : "check-country-unknown",
+                    Map.of("country", country.orElse("未知"), "state", countryState));
+            ReputationService reputation = plugin.reputationService();
+            List<ReputationResult> results = reputation == null ? List.of() : reputation.lookup(ip, true).join();
+            if (results.isEmpty()) {
+                msg(sender, "check-reputation-none", Map.of());
+            } else {
+                for (ReputationResult result : results) {
+                    msg(sender, "check-reputation", Map.of(
+                            "provider", result.provider(),
+                            "proxy", yesNo(result.proxy()),
+                            "vpn", yesNo(result.vpn()),
+                            "hosting", yesNo(result.hosting()),
+                            "tor", yesNo(result.tor()),
+                            "asn", result.asn() == null ? "-" : result.asn().toString(),
+                            "detail", result.detail() == null || result.detail().isBlank() ? "-" : result.detail()));
+                }
+                Optional<ReputationPolicy.Verdict> verdict = reputation.policy().evaluate(results);
+                if (verdict.isPresent()) {
+                    msg(sender, "check-reputation-blocked", Map.of(
+                            "count", String.valueOf(verdict.get().confirmations()),
+                            "min", String.valueOf(reputation.policy().minConfirmations()),
+                            "provider", verdict.get().provider(),
+                            "reason", verdict.get().reason()));
+                } else {
+                    msg(sender, "check-reputation-allowed",
+                            Map.of("min", String.valueOf(reputation.policy().minConfirmations())));
+                }
+            }
+            plugin.audit(sender, "检查IP", ip, provider.orElse("none"));
+        });
+    }
+
+    private void handleAddRule(CommandSender sender, String[] args, RuleType type) {
+        if (args.length < 2) {
+            plain(sender, type == RuleType.BLACKLIST ? "help-block" : "help-allow");
+            return;
+        }
+        Cidr cidr;
+        try {
+            cidr = Cidr.parse(args[1]);
+        } catch (IllegalArgumentException exception) {
+            msg(sender, "rule-invalid-cidr", Map.of("value", args[1]));
+            return;
+        }
+        long expiresAtMillis = 0L;
+        int reasonStart = 2;
+        if (type == RuleType.BLACKLIST && args.length > 2) {
+            Optional<Long> duration = parseDuration(args[2]);
+            if (duration.isPresent()) {
+                long millis = duration.get();
+                expiresAtMillis = millis <= 0L ? 0L : System.currentTimeMillis() + millis;
+                reasonStart = 3;
+            } else if (looksLikeDuration(args[2])) {
+                msg(sender, "duration-invalid", Map.of());
+                return;
+            }
+        }
+        final long expiresAt = expiresAtMillis;
+        String reason = reasonStart >= args.length
+                ? ""
+                : String.join(" ", Arrays.copyOfRange(args, reasonStart, args.length)).trim();
+        String actor = actorName(sender);
+        String normalized = cidr.text();
+        async(sender, () -> {
+            plugin.ruleStore().add(type, normalized, reason.isEmpty() ? "-" : reason, actor,
+                    System.currentTimeMillis(), expiresAt).join();
+            plugin.refreshPolicy();
+            msg(sender, "rule-added", Map.of(
+                    "cidr", normalized,
+                    "type", messages().get(type.messageKey())));
+            if (type == RuleType.BLACKLIST && !plugin.config().blacklistEnabled()) {
+                msg(sender, "rules-blacklist-disabled", Map.of());
+            }
+            if (type == RuleType.WHITELIST && !plugin.config().whitelistEnabled()) {
+                msg(sender, "rules-whitelist-disabled", Map.of());
+            }
+            plugin.audit(sender, "添加规则", normalized, type.name() + " " + reason);
+        });
+    }
+
+    private void handleRemoveRule(CommandSender sender, String[] args, RuleType type) {
+        if (args.length < 2) {
+            plain(sender, type == RuleType.BLACKLIST ? "help-unblock" : "help-unallow");
+            return;
+        }
+        Cidr cidr;
+        try {
+            cidr = Cidr.parse(args[1]);
+        } catch (IllegalArgumentException exception) {
+            msg(sender, "rule-invalid-cidr", Map.of("value", args[1]));
+            return;
+        }
+        String normalized = cidr.text();
+        async(sender, () -> {
+            int removed = plugin.ruleStore().remove(type, normalized).join();
+            plugin.refreshPolicy();
+            if (removed <= 0) {
+                msg(sender, "rule-not-found", Map.of("cidr", normalized));
+                return;
+            }
+            msg(sender, "rule-removed", Map.of(
+                    "cidr", normalized,
+                    "type", messages().get(type.messageKey())));
+            plugin.audit(sender, "移除规则", normalized, type.name());
+        });
+    }
+
+    private void handleAudit(CommandSender sender, String[] args) {
+        async(sender, () -> {
+            int total = plugin.auditStore().count().join();
+            int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
+            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            List<AuditEntry> entries = plugin.auditStore().page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
+            msg(sender, "audit-header", Map.of());
+            if (entries.isEmpty()) {
+                msg(sender, "audit-empty", Map.of());
+                return;
+            }
+            List<String> lines = new ArrayList<>();
+            for (AuditEntry entry : entries) {
+                lines.add(messages().prefixed("audit-line", Map.of(
+                        "time", time(entry.at()),
+                        "actor", entry.actor(),
+                        "action", entry.action(),
+                        "target", entry.target(),
+                        "detail", entry.detail())));
+            }
+            sendPage(sender, lines, page, "/ipcheck audit");
+        });
+    }
+
+    private void handleGeo(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            plain(sender, "help-geo");
+            return;
+        }
+        if (!plugin.config().geo().enabled()) {
+            msg(sender, "geo-disabled", Map.of());
+            return;
+        }
+        String ip;
+        try {
+            ip = IpUtil.normalize(args[1]);
+        } catch (IllegalArgumentException exception) {
+            msg(sender, "rule-invalid-cidr", Map.of("value", args[1]));
+            return;
+        }
+        async(sender, () -> {
+            Optional<GeoInfo> info = plugin.geoService().lookup(ip, true).join();
+            if (info.isEmpty()) {
+                msg(sender, "geo-unavailable", Map.of());
+            } else {
+                msg(sender, "geo-header", Map.of("ip", ip));
+                Map<String, String> placeholders = geoPlaceholders(info.get());
+                msg(sender, "geo-line", placeholders);
+                msg(sender, "geo-isp-line", placeholders);
+                msg(sender, "geo-flags-line", placeholders);
+            }
+            plugin.audit(sender, "查询归属地", ip, info.isPresent() ? "ok" : "empty");
+        });
+    }
+
+    private void handleReload(CommandSender sender) {
+        // reloadAll() runs on the same pool, so joining it from a command task
+        // could deadlock when several reloads overlap; react instead of waiting.
+        plugin.reloadAll().whenComplete((ignored, error) -> {
+            if (error != null) {
+                plugin.getLogger().log(Level.WARNING, "重载失败", error);
+                msg(sender, "database-error", Map.of("reason", String.valueOf(error.getMessage())));
+                return;
+            }
+            msg(sender, "reload-done", Map.of());
+            plugin.audit(sender, "重载配置", "-", "");
+        });
+    }
+
+    private void sendHelp(CommandSender sender) {
+        Messages bundle = plugin.messages();
+        if (bundle == null) {
+            return;
+        }
+        List<String> lines = new ArrayList<>();
+        for (String key : List.of("help-header", "help-query", "help-alts", "help-ip", "help-check",
+                "help-scan", "help-findings", "help-attempts", "help-whitelist", "help-rules",
+                "help-block", "help-unblock", "help-allow", "help-unallow", "help-audit",
+                "help-geo", "help-reload")) {
+            lines.add(bundle.get(key));
+        }
+        Chat.sendLines(plugin, sender, lines);
+    }
+
+    /** Reads the live address of an online player; must run on a region thread. */
+    private static String currentIpOf(String name) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online == null || online.getAddress() == null) {
+            return null;
+        }
+        return IpUtil.normalize(online.getAddress().getAddress());
+    }
+
+    private void async(CommandSender sender, Runnable task) {
+        plugin.submitAsync(() -> {
+            try {
+                task.run();
+            } catch (Throwable throwable) {
+                plugin.getLogger().log(Level.WARNING, "命令执行失败", throwable);
+                msg(sender, "database-error", Map.of("reason", String.valueOf(throwable.getMessage())));
+            }
+        });
+    }
+
+    private void sendPage(CommandSender sender, List<String> lines, int page, String command) {
+        int pages = Math.max(1, (lines.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+        int current = Math.min(Math.max(page, 1), pages);
+        int from = (current - 1) * PAGE_SIZE;
+        int to = Math.min(from + PAGE_SIZE, lines.size());
+        if (to > from) {
+            Chat.sendLines(plugin, sender, lines.subList(from, to));
+        }
+        if (pages > 1 && current < pages) {
+            Chat.send(plugin, sender, messages().prefixed("page-footer", Map.of(
+                    "page", String.valueOf(current),
+                    "pages", String.valueOf(pages),
+                    "command", command,
+                    "next", String.valueOf(current + 1))));
+        }
+    }
+
+    private int parsePage(String[] args, int index) {
+        if (args.length <= index) {
+            return 1;
+        }
+        try {
+            return Math.max(1, Integer.parseInt(args[index]));
+        } catch (NumberFormatException exception) {
+            return 1;
+        }
+    }
+
+    private String actorName(CommandSender sender) {
+        if (sender instanceof Player player) {
+            return player.getName();
+        }
+        return plugin.config() == null ? "Console" : plugin.config().consoleName();
+    }
+
+    private static Optional<Long> parseDuration(String raw) {
+        String value = raw.toLowerCase(Locale.ROOT);
+        if (value.equals("perm") || value.equals("permanent") || value.equals("永久") || value.equals("-1")) {
+            return Optional.of(0L);
+        }
+        long multiplier;
+        switch (value.charAt(value.length() - 1)) {
+            case 's' -> multiplier = 1_000L;
+            case 'm' -> multiplier = 60_000L;
+            case 'h' -> multiplier = 3_600_000L;
+            case 'd' -> multiplier = 86_400_000L;
+            case 'w' -> multiplier = 604_800_000L;
+            default -> {
+                return Optional.empty();
+            }
+        }
+        try {
+            long amount = Long.parseLong(value.substring(0, value.length() - 1));
+            return amount <= 0L ? Optional.empty() : Optional.of(amount * multiplier);
+        } catch (NumberFormatException exception) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean looksLikeDuration(String raw) {
+        return raw.matches("(?i)^\\d+[a-z]{1,2}$");
+    }
+
+    private static Map<String, String> geoPlaceholders(GeoInfo info) {
+        Map<String, String> placeholders = new HashMap<>();
+        placeholders.put("country", info.country());
+        placeholders.put("region", info.region());
+        placeholders.put("city", info.city());
+        placeholders.put("isp", info.isp());
+        placeholders.put("asn", info.asn());
+        placeholders.put("proxy", info.proxy() ? "是" : "否");
+        placeholders.put("hosting", info.hosting() ? "是" : "否");
+        return placeholders;
+    }
+
+    private static String yesNo(boolean value) {
+        return value ? "是" : "否";
+    }
+
+    private static String time(long epochMillis) {
+        return epochMillis <= 0L ? "-" : TIME_FORMAT.format(Instant.ofEpochMilli(epochMillis));
+    }
+
+    private static String time(Instant instant) {
+        return instant == null ? "-" : TIME_FORMAT.format(instant);
+    }
+
+    private Messages messages() {
+        return plugin.messages();
+    }
+
+    private void msg(CommandSender sender, String key, Map<String, ?> placeholders) {
+        Messages bundle = plugin.messages();
+        if (bundle == null) {
+            return;
+        }
+        Chat.send(plugin, sender, bundle.prefixed(key, placeholders));
+    }
+
+    private void plain(CommandSender sender, String key) {
+        Messages bundle = plugin.messages();
+        if (bundle == null) {
+            return;
+        }
+        Chat.send(plugin, sender, bundle.get(key));
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length == 1) {
+            List<String> candidates = new ArrayList<>(SUBCOMMANDS);
+            candidates.addAll(onlineNames());
+            return filter(candidates, args[0]);
+        }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2 && (sub.equals("alts") || sub.equals("help"))) {
+            return filter(onlineNames(), args[1]);
+        }
+        if (args.length == 2 && (sub.equals("whitelist") || sub.equals("bypass") || sub.equals("白名单"))) {
+            return filter(List.of("add", "remove", "list"), args[1]);
+        }
+        if (args.length == 3 && (sub.equals("whitelist") || sub.equals("bypass") || sub.equals("白名单"))) {
+            String action = args[1].toLowerCase(Locale.ROOT);
+            if (action.equals("add") || action.equals("remove")) {
+                return filter(onlineNames(), args[2]);
+            }
+        }
+        if (args.length == 3 && sub.equals("block")) {
+            return filter(List.of("perm", "1h", "1d", "7d"), args[2]);
+        }
+        return List.of();
+    }
+
+    private static List<String> onlineNames() {
+        List<String> names = new ArrayList<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            names.add(player.getName());
+        }
+        return names;
+    }
+
+    private static List<String> filter(List<String> candidates, String prefix) {
+        String lower = prefix.toLowerCase(Locale.ROOT);
+        return candidates.stream()
+                .filter(candidate -> candidate.toLowerCase(Locale.ROOT).startsWith(lower))
+                .distinct()
+                .toList();
+    }
+}

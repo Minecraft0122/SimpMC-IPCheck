@@ -1,0 +1,183 @@
+package cn.simpmc.ipcheck.config;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Adds configuration that a newer plugin version introduced, without touching
+ * existing lines. Whole missing top-level sections are appended, and a missing
+ * second-level entry is inserted into its existing section - both as raw text so
+ * the Chinese comments survive (a YAML re-serialization would drop them).
+ */
+public final class ConfigMigrator {
+    private static final Pattern TOP_LEVEL = Pattern.compile("^([A-Za-z0-9_-]+):");
+    private static final Pattern SECOND_LEVEL = Pattern.compile("^ {2}([A-Za-z0-9_-]+):");
+    private static final String APPENDIX = "\n# ===== 以下为升级新增的配置项，可自行调整 =====\n";
+
+    public record Section(String key, List<String> lines, Map<String, List<String>> children) {
+    }
+
+    private ConfigMigrator() {
+    }
+
+    /** @return true when the file was modified */
+    public static boolean migrate(Path file, InputStream bundled) throws IOException {
+        List<String> userLines = new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8));
+        List<Section> sections = parse(readAll(bundled));
+        if (sections.isEmpty()) {
+            return false;
+        }
+
+        Map<String, int[]> userRanges = sectionRanges(userLines);
+        Set<String> userKeys = userRanges.keySet();
+        List<Section> missingSections = new ArrayList<>();
+        List<Section> existingSections = new ArrayList<>();
+        for (Section section : sections) {
+            if (userKeys.contains(section.key())) {
+                existingSections.add(section);
+            } else {
+                missingSections.add(section);
+            }
+        }
+
+        boolean changed = false;
+        // Insert child entries bottom-up so earlier line numbers stay valid.
+        for (int index = existingSections.size() - 1; index >= 0; index--) {
+            Section section = existingSections.get(index);
+            int[] range = userRanges.get(section.key());
+            Set<String> userChildren = childKeys(userLines, range[0], range[1]);
+            List<String> additions = new ArrayList<>();
+            for (Map.Entry<String, List<String>> child : section.children().entrySet()) {
+                if (!userChildren.contains(child.getKey())) {
+                    additions.addAll(child.getValue());
+                }
+            }
+            if (!additions.isEmpty()) {
+                userLines.addAll(range[1], additions);
+                changed = true;
+                userRanges = sectionRanges(userLines);
+            }
+        }
+
+        if (!missingSections.isEmpty()) {
+            StringBuilder appendix = new StringBuilder(APPENDIX);
+            for (Section section : missingSections) {
+                for (String line : section.lines()) {
+                    appendix.append(line).append('\n');
+                }
+            }
+            userLines.addAll(new String(appendix).lines().toList());
+            changed = true;
+        }
+
+        if (!changed) {
+            return false;
+        }
+        StringBuilder output = new StringBuilder();
+        for (String line : userLines) {
+            output.append(line).append('\n');
+        }
+        Files.writeString(file, output.toString(), StandardCharsets.UTF_8);
+        return true;
+    }
+
+    public static List<Section> parse(List<String> lines) {
+        List<Section> sections = new ArrayList<>();
+        String key = null;
+        List<String> block = new ArrayList<>();
+        List<String> pendingComments = new ArrayList<>();
+        for (String line : lines) {
+            Matcher top = TOP_LEVEL.matcher(line);
+            if (top.find()) {
+                if (key != null) {
+                    sections.add(new Section(key, block, children(block)));
+                }
+                pendingComments.clear();
+                key = top.group(1);
+                block = new ArrayList<>(pendingComments);
+                block.add(line);
+            } else if (key != null) {
+                block.add(line);
+            } else if (line.trim().startsWith("#") || line.trim().isEmpty()) {
+                pendingComments.add(line);
+            }
+        }
+        if (key != null) {
+            sections.add(new Section(key, block, children(block)));
+        }
+        return sections;
+    }
+
+    private static Map<String, List<String>> children(List<String> sectionLines) {
+        Map<String, List<String>> children = new LinkedHashMap<>();
+        String key = null;
+        List<String> block = new ArrayList<>();
+        List<String> pendingComments = new ArrayList<>();
+        for (String line : sectionLines) {
+            Matcher second = SECOND_LEVEL.matcher(line);
+            if (second.find()) {
+                if (key != null) {
+                    children.put(key, block);
+                }
+                key = second.group(1);
+                block = new ArrayList<>(pendingComments);
+                pendingComments.clear();
+                block.add(line);
+            } else if (key != null) {
+                block.add(line);
+            } else if (line.trim().startsWith("#") || line.trim().isEmpty()) {
+                pendingComments.add(line);
+            }
+        }
+        if (key != null) {
+            children.put(key, block);
+        }
+        return children;
+    }
+
+    private static Map<String, int[]> sectionRanges(List<String> lines) {
+        Map<String, int[]> ranges = new LinkedHashMap<>();
+        String current = null;
+        int start = -1;
+        for (int index = 0; index < lines.size(); index++) {
+            Matcher top = TOP_LEVEL.matcher(lines.get(index));
+            if (top.find()) {
+                if (current != null) {
+                    ranges.put(current, new int[] {start, index});
+                }
+                current = top.group(1);
+                start = index;
+            }
+        }
+        if (current != null) {
+            ranges.put(current, new int[] {start, lines.size()});
+        }
+        return ranges;
+    }
+
+    private static Set<String> childKeys(List<String> lines, int start, int end) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (int index = start; index < end && index < lines.size(); index++) {
+            Matcher second = SECOND_LEVEL.matcher(lines.get(index));
+            if (second.find()) {
+                keys.add(second.group(1));
+            }
+        }
+        return keys;
+    }
+
+    private static List<String> readAll(InputStream stream) throws IOException {
+        return new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+    }
+}

@@ -1,0 +1,64 @@
+name: SimpMC-IPCheck
+version: '${project.version}'
+main: cn.simpmc.ipcheck.IpCheckPlugin
+description: 基于 AuthMe 历史 IP 的规则、机房与代理校验（Paper 26.1.2+）。
+api-version: '26.1'
+authors: [SimpMC]
+prefix: SimpMC IPCheck
+softdepend: [AuthMe]
+commands:
+  ipcheck:
+    description: 查询、记录与管控玩家 IP。
+    usage: /ipcheck help
+    aliases: [ipc, ip]
+permissions:
+  ipcheck.*:
+    description: IPCheck 全部权限。
+    default: op
+    children:
+      ipcheck.query: true
+      ipcheck.alts: true
+      ipcheck.rules: true
+      ipcheck.audit: true
+      ipcheck.geo: true
+      ipcheck.scan: true
+      ipcheck.whitelist: true
+      ipcheck.notify: true
+      ipcheck.bypass: true
+      ipcheck.admin: true
+      ipcheck.admin.reload: true
+  ipcheck.query:
+    description: 查看玩家 IP 记录、查询 IP 与执行 IP 检查。
+    default: op
+  ipcheck.alts:
+    description: 查找同 IP 的其他账号。
+    default: op
+  ipcheck.rules:
+    description: 查看与修改 IP 黑白名单。
+    default: op
+  ipcheck.audit:
+    description: 查看 IP 查询审计。
+    default: op
+  ipcheck.geo:
+    description: 查询 IP 的归属地信息。
+    default: op
+  ipcheck.scan:
+    description: 扫描 AuthMe 账号并查看命中的历史 IP。
+    default: op
+  ipcheck.whitelist:
+    description: 管理玩家白名单（绕过 IP 检查但仍记录）。
+    default: op
+  ipcheck.notify:
+    description: 接收同 IP 多账号的提醒。
+    default: op
+  ipcheck.bypass:
+    description: 登录时跳过 IP 检查。
+    default: op
+  ipcheck.admin:
+    description: IPCheck 全部管理权限。
+    default: op
+    children:
+      ipcheck.admin.reload: true
+  ipcheck.admin.reload:
+    description: 重载配置、消息与名单。
+    default: op

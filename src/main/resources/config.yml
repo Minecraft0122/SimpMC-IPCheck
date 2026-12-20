@@ -1,0 +1,176 @@
+# SimpMC-IPCheck 主配置（UTF-8）
+# 玩家 IP 数据来自 AuthMe，本插件只保存规则、审计记录和查询缓存。
+
+storage:
+  # SQLite 数据库文件，位于插件数据目录
+  database-file: ipcheck.db
+
+rules:
+  # IP 黑名单总开关
+  blacklist-enabled: true
+  whitelist:
+    # 开启后只有白名单内的 IP 能登录
+    enabled: false
+  # 同时检查 AuthMe 记录的注册 IP（即首次登录用的 IP）
+  # 首次登录的 IP 不合规时，即使当前 IP 正常也会被拦截
+  check-registration-ip: true
+
+# 国家/地区检查：只允许来自指定国家/地区的 IP 登录。
+# 数据来自 APNIC 官方分配表（内置 CN、HK、MO、TW），离线判定，不产生请求。
+# 不在内置表中的地址视为「未知」，会被拦截。
+country:
+  enabled: true
+  # ISO 3166-1 两位代码；默认只允许中国大陆
+  allowed:
+    - CN
+
+# 机房 / 代理检测：使用内置 CIDR 库，完全离线，每次登录不产生任何请求
+datacenter:
+  enabled: true
+  # 上游列表每天重建，所以这里定时刷新；刷新失败会保留上一份可用数据
+  update:
+    enabled: true
+    interval-hours: 24
+    # 主数据源；连不上时会按顺序尝试下面的镜像
+    base-url: "https://raw.githubusercontent.com/rezmoss/cloud-provider-ip-addresses/main"
+    # 镜像（同一份数据，走 CDN）。某个源失败一次后，本轮其余数据源不再重试它
+    fallback-urls:
+      - "https://cdn.jsdelivr.net/gh/rezmoss/cloud-provider-ip-addresses@main"
+      - "https://gcore.jsdelivr.net/gh/rezmoss/cloud-provider-ip-addresses@main"
+    # 同时从 Cloudflare 公开接口刷新 Cloudflare 边缘段与 JD 云段
+    cloudflare: true
+    # 单个请求超时；越小失败越快
+    timeout-seconds: 8
+# 可选的数据源名称，完整列表见 jar 内的 datacenter/index.txt
+  # tor / mullvad 是代理网络，其余是 VPS 与云厂商
+  # cloudflare / jdcloud 也已内置但默认不拦：它们是 CDN 边缘段，
+  # 走 Spectrum 转发的正常玩家会命中
+  block-providers:
+    - tor
+    - mullvad
+    - hetzner
+    - ovhcloud
+    - contabo
+    - digitalocean
+    - vultr
+    - linode
+    - scaleway
+    - upcloud
+    - leaseweb
+    - tencent
+    - alibaba
+    - baidu
+    - netease
+    - bytedance
+    - ucloud
+    - alibaba-cdn
+    - kingsoft
+    - hosting-extra
+    - bulletproof
+    - aws
+    - azure
+  # 直接按 ASN 拦截，必须有对应的内置段表才生效
+  # 效果与把该厂商写进 block-providers 相同
+  block-asns: []
+
+# 可选的代理 / VPN 检测 API（均有免费额度）
+# 查询在后台进行，登录时只读缓存，所以接口变慢或被限流都不会卡住登录
+#
+# 把密钥填进下面的引号里，再把 enabled 改成 true。
+# 不要把真实密钥提交到仓库。
+reputation:
+  enabled: true
+  # 判定结果缓存时长，默认 12 小时（43200 秒）；命中缓存就不再请求 API
+  # 调大更省额度、调小更及时
+  cache-seconds: 43200
+  # 两次请求的最小间隔（免费额度按天计算）
+  request-interval-ms: 1000
+  # 命中哪些标记就拦截。hosting 默认关闭：不少正常玩家就在机房网络上
+  block-proxy: true
+  block-vpn: true
+  block-hosting: false
+  block-tor: true
+  block-public-proxy: true
+  # 按 ASN 拦截，适用于内置段表没收录的地址（需要启用任意一个 ASN 查询源）
+  # 8075 微软/Azure、16509+14618 亚马逊 AWS、37963+45102 阿里云、
+  # 132203+45090 腾讯云、38365+55967 百度、45062 网易、
+  # 396986 字节跳动、138699 字节跳动（TikTok）
+  block-asns:
+    - 8075
+    - 16509
+    - 14618
+    - 37963
+    - 45102
+    - 132203
+    - 45090
+    - 38365
+    - 55967
+    - 45062
+    - 396986
+    - 138699
+  # 交叉校验：需要多少个渠道同时判定才拦截
+  # 1 = 任一渠道命中即拦截（默认）；2 = 至少两家一致，可过滤单源误报
+  min-confirmations: 1
+  # 已能确定拦截时跳过剩余渠道，节省额度（min-confirmations 大于 1 时无效）
+  stop-on-block: true
+  iphub:
+    # 免费额度 1000 次/天：https://iphub.info/apiKey/newFree
+    enabled: false
+    api-key: ""
+  proxyradar:
+    # 免费账号：https://proxyradar.io/register
+    enabled: false
+    api-key: ""
+  # Cloudflare Radar：查询任意 IP 的 ASN，让上面的 block-asns 对没有内置段表的厂商也生效
+  # Radar 本身不返回代理标记，只补 ASN
+  cloudflare-asn:
+    # 需要带 "Radar Read" 权限的 Token，免费 Cloudflare 账号即可创建
+    enabled: false
+    api-token: ""
+  # proxycheck.io v3（免费 1000 次/天）https://proxycheck.io/dashboard
+  # 返回 detections（proxy/vpn/tor/hosting）与 network.type，可识别 VPN 与机房
+  proxycheck:
+    enabled: false
+    api-key: ""
+  # isproxyip.com（免费 1000 次/天）https://isproxyip.com
+  # 只返回整体判定：proxy=1 表示代理/VPN/Tor/机房
+  isproxyip:
+    enabled: false
+    api-key: ""
+  # ipinfo.io https://ipinfo.io
+  # 注意：Lite 套餐只返回基础字段（没有 privacy/asn 对象），只能用于 ASN 判断；
+  # Standard 及以上套餐才带 privacy（vpn/proxy/tor/hosting）。
+  ipinfo:
+    enabled: false
+    api-token: ""
+    # lite = Lite 套餐；full = Standard 及以上
+    plan: full
+
+alts:
+  alert:
+    # 同一 IP 出现多个账号时提醒在线管理员
+    enabled: true
+    # 关联账号数达到该值时提醒
+    threshold: 2
+    # 同时输出到控制台
+    console: true
+
+audit:
+  # 记录谁查询了哪个玩家或 IP
+  enabled: true
+  # 记录被规则拦下的进服请求（白名单放行的也会记录并标记）
+  record-attempts: true
+  retention-days: 180
+
+geo:
+  # 可选的归属地查询，默认关闭；开启后会把玩家 IP 发送到下面的接口
+  enabled: false
+  endpoint: "http://ip-api.com/json/%ip%?fields=status,country,regionName,city,isp,as,proxy,hosting,query"
+  timeout-ms: 3000
+  # 缓存有效期
+  cache-seconds: 86400
+  # 两次请求的最小间隔
+  request-interval-ms: 1200
+
+# 审计日志里控制台操作显示的名称
+console-name: 控制台
