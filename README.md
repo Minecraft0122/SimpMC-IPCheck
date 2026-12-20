@@ -79,3 +79,23 @@ powershell -File tools\build.ps1 -SkipData -Offline
 ## 许可
 
 [GNU Affero General Public License v3.0](LICENSE)
+
+## 版本与发版约定
+
+当前版本：**1.0.0**
+
+本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
+
+- 破坏性改动 / 大功能：`2.0.0`、`1.1.0`
+- 新增功能：`1.1.0`
+- 修复与微调：`1.0.1`
+
+版本号只写在 `pom.xml` 一处，`plugin.yml` 与 jar 文件名都引用 `${project.version}`。发版时执行：
+
+```powershell
+pwsh -File tools\release.ps1 -Version 1.1.0
+```
+
+脚本会依次完成：校验版本号未被占用 → 改写 `pom.xml` → 构建 → 提交 → 打 `v1.1.0` 标签 → 推送 → 创建 GitHub Release 并上传 jar。
+
+只改文档、脚本等不影响插件的提交可以不升版本，但**只要动了 `src/main` 就必须升**。
