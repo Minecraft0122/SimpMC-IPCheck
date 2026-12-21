@@ -18,6 +18,7 @@ import cn.simpmc.ipcheck.IpCheckPlugin;
 import cn.simpmc.ipcheck.config.IpCheckConfig;
 import cn.simpmc.ipcheck.rules.LoginCheck;
 import cn.simpmc.ipcheck.scan.ScanMatcher;
+import cn.simpmc.ipcheck.util.DisplayNames;
 import cn.simpmc.ipcheck.util.IpUtil;
 
 /** Enforces IP rules at login using AuthMe's registration IP as history. */
@@ -126,12 +127,12 @@ public final class LoginListener implements Listener {
             case DATACENTER -> {
                 messageKey = decision.historical()
                         ? "login-denied-history-datacenter" : "login-denied-datacenter";
-                placeholders.put("provider", decision.provider());
+                placeholders.put("provider", DisplayNames.of(decision.provider()));
             }
             case REPUTATION -> {
                 messageKey = decision.historical()
                         ? "login-denied-history-reputation" : "login-denied-reputation";
-                placeholders.put("provider", decision.provider());
+                placeholders.put("provider", DisplayNames.of(decision.provider()));
                 placeholders.put("reason", decision.reason() == null ? "-" : decision.reason());
             }
             case COUNTRY -> {

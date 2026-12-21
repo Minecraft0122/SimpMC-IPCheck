@@ -35,6 +35,7 @@ import cn.simpmc.ipcheck.model.RuleEntry;
 import cn.simpmc.ipcheck.model.RuleType;
 import cn.simpmc.ipcheck.reputation.ReputationResult;
 import cn.simpmc.ipcheck.reputation.ReputationService;
+import cn.simpmc.ipcheck.util.DisplayNames;
 import cn.simpmc.ipcheck.reputation.ReputationPolicy;
 import cn.simpmc.ipcheck.reputation.ReputationProbe;
 import cn.simpmc.ipcheck.rules.RulePolicy;
@@ -406,7 +407,7 @@ public final class IpCheckCommand implements TabExecutor {
             } else {
                 boolean blocked = plugin.datacenterGuard().blockedProvider(address).isPresent();
                 msg(sender, "check-provider", Map.of(
-                        "provider", provider.get(),
+                        "provider", DisplayNames.of(provider.get()),
                         "state", messages().get(blocked ? "check-state-blocked" : "check-state-allowed")));
                 List<Integer> asns = AsnCatalog.asnsOf(provider.get());
                 if (!asns.isEmpty()) {
@@ -492,34 +493,27 @@ public final class IpCheckCommand implements TabExecutor {
         for (ReputationProbe.Outcome outcome : outcomes) {
             if (!outcome.success()) {
                 msg(sender, "check-reputation-failed", Map.of(
-                        "provider", outcome.provider(),
+                        "provider", DisplayNames.of(outcome.provider()),
                         "error", outcome.error()));
                 continue;
             }
             ReputationResult result = outcome.result();
             msg(sender, "check-reputation", Map.of(
-                    "provider", result.provider(),
+                    "provider", DisplayNames.of(result.provider()),
                     "proxy", yesNo(result.proxy()),
                     "vpn", yesNo(result.vpn()),
                     "hosting", yesNo(result.hosting()),
                     "tor", yesNo(result.tor()),
+                    "country", result.countryCode() == null || result.countryCode().isBlank()
+                            ? "-" : result.countryCode().toUpperCase(Locale.ROOT),
                     "asn", result.asn() == null ? "-" : result.asn().toString(),
-                    "detail", result.detail() == null || result.detail().isBlank() ? "-" : result.detail()));
-        }
-        Optional<ReputationPolicy.Verdict> verdict = reputation.policy().evaluate(successes);
-        if (verdict.isPresent()) {
-            msg(sender, "check-reputation-blocked", Map.of(
-                    "count", String.valueOf(verdict.get().confirmations()),
-                    "min", String.valueOf(reputation.policy().minConfirmations()),
-                    "provider", verdict.get().provider(),
-                    "reason", verdict.get().reason()));
-        } else {
-            msg(sender, "check-reputation-allowed",
-                    Map.of("min", String.valueOf(reputation.policy().minConfirmations())));
+                    "detail", sentence(result.detail())));
         }
         // Country reported by the API channels, used as the location basis whenever
         // the bundled APNIC table has no record for this address.
         java.util.Map<String, List<String>> countries = reputation.countriesOf(ip);
+        Optional<String> apiCountry = countries.isEmpty()
+                ? Optional.empty() : Optional.of(countries.keySet().iterator().next());
         if (!countries.isEmpty()) {
             Map.Entry<String, List<String>> top = countries.entrySet().iterator().next();
             msg(sender, "check-country-api", Map.of(
@@ -528,6 +522,40 @@ public final class IpCheckCommand implements TabExecutor {
             msg(sender, localCountry.isEmpty() ? "check-country-api-used" : "check-country-api-reference",
                     Map.of());
         }
+
+        Optional<ReputationPolicy.Verdict> verdict = reputation.policy().evaluate(successes);
+        Optional<String> blockedCountry = blockedCountryOf(ip);
+        if (verdict.isPresent()) {
+            msg(sender, "check-reputation-blocked", Map.of(
+                    "count", String.valueOf(verdict.get().confirmations()),
+                    "min", String.valueOf(reputation.policy().minConfirmations()),
+                    "provider", DisplayNames.of(verdict.get().provider()),
+                    "reason", verdict.get().reason()));
+        } else if (blockedCountry.isPresent()) {
+            // No channel flagged it as proxy/hosting, but the location itself is not
+            // allowed, so the login would still be blocked.
+            msg(sender, "check-country-denied", Map.of(
+                    "country", blockedCountry.get(),
+                    "allowed", String.join("、", plugin.config().country().allowed())));
+        } else {
+            msg(sender, "check-reputation-allowed", Map.of(
+                    "min", String.valueOf(reputation.policy().minConfirmations()),
+                    "country", effectiveCountry(localCountry, apiCountry)));
+        }
+    }
+
+    /** @return the country code that would block this address, if any */
+    private Optional<String> blockedCountryOf(String ip) {
+        try {
+            return plugin.countryGuard().blockedCountry(IpUtil.parse(ip));
+        } catch (IllegalArgumentException exception) {
+            return Optional.empty();
+        }
+    }
+
+    private static String effectiveCountry(Optional<String> localCountry, Optional<String> apiCountry) {
+        Optional<String> effective = localCountry.isPresent() ? localCountry : apiCountry;
+        return effective.orElse("-");
     }
 
     private void handleAddRule(CommandSender sender, String[] args, RuleType type) {
@@ -786,6 +814,15 @@ public final class IpCheckCommand implements TabExecutor {
 
     private static String yesNo(boolean value) {
         return value ? "是" : "否";
+    }
+
+    /** Capitalises a raw provider value such as {@code block=0} for display. */
+    private static String sentence(String value) {
+        if (value == null || value.isBlank()) {
+            return "-";
+        }
+        String text = value.trim();
+        return Character.toUpperCase(text.charAt(0)) + text.substring(1);
     }
 
     private static String time(long epochMillis) {

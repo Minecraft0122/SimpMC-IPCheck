@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.simpmc.ipcheck.rules.LoginCheck;
+import cn.simpmc.ipcheck.util.DisplayNames;
 import cn.simpmc.ipcheck.util.IpUtil;
 
 /**
@@ -59,8 +60,8 @@ public final class ScanMatcher {
                         ? "-" : decision.rule().reason();
                 yield cidr + " (" + reason + ")";
             }
-            case DATACENTER -> decision.provider() == null ? "-" : decision.provider();
-            case REPUTATION -> (decision.provider() == null ? "-" : decision.provider())
+            case DATACENTER -> decision.provider() == null ? "-" : DisplayNames.of(decision.provider());
+            case REPUTATION -> (decision.provider() == null ? "-" : DisplayNames.of(decision.provider()))
                     + (decision.reason() == null ? "" : " " + decision.reason());
             case COUNTRY -> decision.provider() == null ? "-" : decision.provider();
             default -> "-";

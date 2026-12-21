@@ -70,7 +70,8 @@ class ScanMatcherTest {
         List<ScanMatcher.Hit> hits = ScanMatcher.evaluate(guards, "5.9.1.2", null, NOW);
         assertEquals(1, hits.size());
         assertEquals("DATACENTER", hits.get(0).kind());
-        assertEquals("hetzner", hits.get(0).detail());
+        // Detail text is presentation-ready, so the brand spelling is used.
+        assertEquals("Hetzner", hits.get(0).detail());
     }
 
     @Test

@@ -83,6 +83,7 @@ import cn.simpmc.ipcheck.scan.ScanMatcher;
 import cn.simpmc.ipcheck.storage.FindingStore;
 import cn.simpmc.ipcheck.storage.LoginAttemptStore;
 import cn.simpmc.ipcheck.util.Chat;
+import cn.simpmc.ipcheck.util.DisplayNames;
 import org.bukkit.scheduler.BukkitTask;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -329,7 +330,7 @@ public final class IpCheckPlugin extends JavaPlugin {
             if (verdict.isPresent()) {
                 ReputationPolicy.Verdict hit = verdict.get();
                 kind = "REPUTATION";
-                detail = hit.provider() + " " + hit.reason()
+                detail = DisplayNames.of(hit.provider()) + " " + hit.reason()
                         + (hit.confirmations() > 1 ? "（" + hit.confirmations() + " 个渠道一致）" : "");
             } else {
                 kind = "COUNTRY";
@@ -357,7 +358,7 @@ public final class IpCheckPlugin extends JavaPlugin {
             placeholders.put("contact", messages.get("contact"));
             String messageKey;
             if (verdict.isPresent()) {
-                placeholders.put("provider", verdict.get().provider());
+                placeholders.put("provider", DisplayNames.of(verdict.get().provider()));
                 placeholders.put("reason", verdict.get().reason());
                 messageKey = "login-denied-reputation";
             } else {
@@ -565,7 +566,7 @@ public final class IpCheckPlugin extends JavaPlugin {
             }
             return service.policy().evaluate(verdicts)
                     .map(verdict -> List.of(new FindingStore.Finding(uuid, name, normalized, source,
-                            "REPUTATION", verdict.provider() + " " + verdict.reason()
+                            "REPUTATION", DisplayNames.of(verdict.provider()) + " " + verdict.reason()
                                     + (verdict.confirmations() > 1
                                             ? "（" + verdict.confirmations() + " 个渠道一致）" : ""),
                             started)))
