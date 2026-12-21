@@ -20,6 +20,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitTask;
 
 import cn.simpmc.ipcheck.IpCheckPlugin;
 import cn.simpmc.ipcheck.authme.AuthMeBridge;
@@ -35,6 +36,7 @@ import cn.simpmc.ipcheck.model.RuleType;
 import cn.simpmc.ipcheck.reputation.ReputationResult;
 import cn.simpmc.ipcheck.reputation.ReputationService;
 import cn.simpmc.ipcheck.reputation.ReputationPolicy;
+import cn.simpmc.ipcheck.reputation.ReputationProbe;
 import cn.simpmc.ipcheck.rules.RulePolicy;
 import cn.simpmc.ipcheck.storage.FindingStore;
 import cn.simpmc.ipcheck.storage.LoginAttemptStore;
@@ -430,34 +432,91 @@ public final class IpCheckCommand implements TabExecutor {
             msg(sender, country.isPresent() ? "check-country" : "check-country-unknown",
                     Map.of("country", country.orElse("未知"), "state", countryState));
             ReputationService reputation = plugin.reputationService();
-            List<ReputationResult> results = reputation == null ? List.of() : reputation.lookup(ip, true).join();
-            if (results.isEmpty()) {
+            if (reputation == null || reputation.config().providers().isEmpty()) {
                 msg(sender, "check-reputation-none", Map.of());
-            } else {
-                for (ReputationResult result : results) {
-                    msg(sender, "check-reputation", Map.of(
-                            "provider", result.provider(),
-                            "proxy", yesNo(result.proxy()),
-                            "vpn", yesNo(result.vpn()),
-                            "hosting", yesNo(result.hosting()),
-                            "tor", yesNo(result.tor()),
-                            "asn", result.asn() == null ? "-" : result.asn().toString(),
-                            "detail", result.detail() == null || result.detail().isBlank() ? "-" : result.detail()));
-                }
-                Optional<ReputationPolicy.Verdict> verdict = reputation.policy().evaluate(results);
-                if (verdict.isPresent()) {
-                    msg(sender, "check-reputation-blocked", Map.of(
-                            "count", String.valueOf(verdict.get().confirmations()),
-                            "min", String.valueOf(reputation.policy().minConfirmations()),
-                            "provider", verdict.get().provider(),
-                            "reason", verdict.get().reason()));
-                } else {
-                    msg(sender, "check-reputation-allowed",
-                            Map.of("min", String.valueOf(reputation.policy().minConfirmations())));
-                }
+                plugin.audit(sender, "检查IP", ip, provider.orElse("none"));
+                return;
             }
-            plugin.audit(sender, "检查IP", ip, provider.orElse("none"));
+            probeReputation(sender, ip, reputation, provider.orElse("none"));
         });
+    }
+
+    /**
+     * Fires every channel at once, reports progress to the console and the
+     * sender every five seconds, and prints the full result set once the last
+     * answer arrives.
+     */
+    private void probeReputation(CommandSender sender, String ip, ReputationService reputation,
+                                 String providerLabel) {
+        ReputationProbe probe = reputation.probeAll(ip);
+        msg(sender, "check-probe-started", Map.of("total", String.valueOf(probe.total())));
+        if (probe.total() == 0) {
+            plugin.audit(sender, "检查IP", ip, providerLabel);
+            return;
+        }
+        BukkitTask[] ticker = new BukkitTask[1];
+        ticker[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (probe.finished()) {
+                return;
+            }
+            String plain = "查询 " + ip + " 进度：" + probe.completed() + "/" + probe.total()
+                    + "（已用时 " + (probe.elapsedMillis() / 1000L) + " 秒）";
+            plugin.getLogger().info(plain);
+            Chat.send(plugin, sender, "§7" + plain);
+        }, 100L, 100L);
+        probe.result().whenComplete((outcomes, error) -> {
+            if (ticker[0] != null) {
+                ticker[0].cancel();
+            }
+            if (error != null) {
+                plugin.getLogger().log(Level.WARNING, "并发查询代理检测失败", error);
+                msg(sender, "database-error", Map.of("reason", String.valueOf(error.getMessage())));
+                return;
+            }
+            showProbeOutcome(sender, reputation, outcomes);
+            plugin.audit(sender, "检查IP", ip, providerLabel);
+        });
+    }
+
+    private void showProbeOutcome(CommandSender sender, ReputationService reputation,
+                                  List<ReputationProbe.Outcome> outcomes) {
+        List<ReputationResult> successes = new ArrayList<>();
+        for (ReputationProbe.Outcome outcome : outcomes) {
+            if (outcome.success()) {
+                successes.add(outcome.result());
+            }
+        }
+        msg(sender, "check-probe-done", Map.of(
+                "ok", String.valueOf(successes.size()),
+                "total", String.valueOf(outcomes.size())));
+        for (ReputationProbe.Outcome outcome : outcomes) {
+            if (!outcome.success()) {
+                msg(sender, "check-reputation-failed", Map.of(
+                        "provider", outcome.provider(),
+                        "error", outcome.error()));
+                continue;
+            }
+            ReputationResult result = outcome.result();
+            msg(sender, "check-reputation", Map.of(
+                    "provider", result.provider(),
+                    "proxy", yesNo(result.proxy()),
+                    "vpn", yesNo(result.vpn()),
+                    "hosting", yesNo(result.hosting()),
+                    "tor", yesNo(result.tor()),
+                    "asn", result.asn() == null ? "-" : result.asn().toString(),
+                    "detail", result.detail() == null || result.detail().isBlank() ? "-" : result.detail()));
+        }
+        Optional<ReputationPolicy.Verdict> verdict = reputation.policy().evaluate(successes);
+        if (verdict.isPresent()) {
+            msg(sender, "check-reputation-blocked", Map.of(
+                    "count", String.valueOf(verdict.get().confirmations()),
+                    "min", String.valueOf(reputation.policy().minConfirmations()),
+                    "provider", verdict.get().provider(),
+                    "reason", verdict.get().reason()));
+        } else {
+            msg(sender, "check-reputation-allowed",
+                    Map.of("min", String.valueOf(reputation.policy().minConfirmations())));
+        }
     }
 
     private void handleAddRule(CommandSender sender, String[] args, RuleType type) {

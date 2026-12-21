@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -291,11 +292,63 @@ public final class IpCheckPlugin extends JavaPlugin {
         return service == null ? ReputationGuard.none() : service;
     }
 
-    public void warmReputation(String ip) {
+    /**
+     * Re-checks the address of a player who just joined by asking the configured
+     * proxy APIs in the background, then kicks the player when a channel reports a
+     * violation. Cached verdicts are reused, so a repeated join costs no quota.
+     */
+    public void checkJoinReputation(Player player, String ip) {
+        IpCheckConfig current = config;
         ReputationService service = reputationService;
-        if (service != null) {
-            service.warm(ip);
+        if (current == null || service == null || !current.reputation().enabled()
+                || !current.reputation().checkOnJoin()) {
+            return;
         }
+        if (service.config().providers().isEmpty()) {
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        String name = player.getName();
+        submitAsync(() -> {
+            List<ReputationResult> results;
+            try {
+                results = service.lookupNow(ip, false);
+            } catch (RuntimeException exception) {
+                getLogger().log(Level.FINE, "进服代理校验失败：" + ip, exception);
+                return;
+            }
+            Optional<ReputationPolicy.Verdict> verdict = service.policy().evaluate(results);
+            if (verdict.isEmpty()) {
+                return;
+            }
+            ReputationPolicy.Verdict hit = verdict.get();
+            String detail = hit.provider() + " " + hit.reason()
+                    + (hit.confirmations() > 1 ? "（" + hit.confirmations() + " 个渠道一致）" : "");
+            boolean bypassed = bypassList.allows(uuid, name);
+            Player online = Bukkit.getPlayer(uuid);
+            if (online != null && online.hasPermission("ipcheck.bypass")) {
+                bypassed = true;
+            }
+            boolean kick = !bypassed && current.reputation().kickOnJoin();
+            if (loginAttemptStore != null && current.audit().recordAttempts()) {
+                loginAttemptStore.add(System.currentTimeMillis(), uuid.toString(), name, ip, "current",
+                        "REPUTATION", detail, bypassed || !kick);
+            }
+            audit(null, bypassed ? "白名单放行" : (kick ? "进服IP拦截" : "进服IP标记"), name,
+                    "REPUTATION " + detail);
+            if (!kick) {
+                getLogger().info("进服代理校验命中 " + name + "（" + ip + "）：" + detail
+                        + (bypassed ? "，白名单放行" : "，仅记录"));
+                return;
+            }
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("ip", ip);
+            placeholders.put("provider", hit.provider());
+            placeholders.put("reason", hit.reason());
+            placeholders.put("contact", messages.get("contact"));
+            getLogger().info("已踢出 " + name + "（" + ip + "）：代理检测 " + detail);
+            Chat.kick(this, player, messages.format("login-denied-reputation", placeholders));
+        });
     }
 
     public RulePolicy policy() {

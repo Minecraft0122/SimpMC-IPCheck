@@ -10,6 +10,8 @@
 - **机房 / 代理库（离线）**：内置 75 个数据源、约 1.2 MB 网段，含国内外云厂商、长尾机房、防弹机房、Tor / VPN，登录判定不产生任何网络请求
 - **国家 / 地区限制**：默认只允许中国大陆（内置 CN / HK / MO / TW 网段，来自 APNIC）
 - **代理检测 API（可选）**：IPHub、ProxyRadar、proxycheck.io、isproxyip、ipinfo（含 Lite 套餐）、Cloudflare Radar(ASN)，支持多渠交叉校验
+- **进服复核**：玩家进服后异步再问一次代理 API，命中违规直接踢出，全程不阻塞主线程；命中缓存时不消耗额度
+- **指令并发查询**：`/ipcheck check` 一次性并发请求全部渠道、不读缓存、不提前中止，每 5 秒报告进度，完成后输出每个渠道的原始结果（含失败原因）
 - **IP 黑白名单**：支持 CIDR、临时 / 永久、理由与操作人
 - **玩家白名单**：`whitelist.yml` 独立维护，也可用命令增删，被放行的请求仍会记录并标记
 - **审计与记录**：查询审计、进服拦截记录、AuthMe 全库扫描结果
@@ -17,7 +19,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.0.0.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.1.0.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -30,7 +32,7 @@
 | `/ipcheck <玩家>` | 注册 IP、最近登录 IP、当前 IP、归属地 | `ipcheck.query` |
 | `/ipcheck alts <玩家>` | 同 IP / 同网段的其他账号 | `ipcheck.alts` |
 | `/ipcheck ip <IP>` | 最近登录使用该 IP 的账号 | `ipcheck.query` |
-| `/ipcheck check <IP>` | 机房库、IP 规则、国家、代理 API 逐项检查 | `ipcheck.query` |
+| `/ipcheck check <IP>` | 机房库、IP 规则、国家逐项检查，并**并发**查询全部代理渠道（不用缓存、不提前中止），每 5 秒报告进度，最后输出每个渠道的完整结果 | `ipcheck.query` |
 | `/ipcheck scan` | 扫描 AuthMe 全部账号的历史 IP | `ipcheck.scan` |
 | `/ipcheck findings [页码]` | 查看扫描命中结果 | `ipcheck.scan` |
 | `/ipcheck attempts [页码]` | 查看进服拦截记录（含白名单放行） | `ipcheck.audit` |
@@ -53,6 +55,7 @@
 - `datacenter.block-providers`：默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
 - `datacenter.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像
 - `reputation.*`：六个检测渠道的密钥与开关；`min-confirmations` 控制几渠一致才拦截，`stop-on-block` 命中即停以省额度
+- `reputation.check-on-join` / `kick-on-join`：进服后异步复核，命中是否踢人
 - 玩家白名单在独立的 `whitelist.yml`
 
 所有配置项、消息文本均为中文注释，升级时新配置项会自动追加到文件末尾。
@@ -82,7 +85,7 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本：**1.0.0**
+当前版本：**1.1.0**
 
 本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
 

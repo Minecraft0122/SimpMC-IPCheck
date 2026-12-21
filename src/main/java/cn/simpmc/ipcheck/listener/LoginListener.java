@@ -35,6 +35,11 @@ public final class LoginListener implements Listener {
      */
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        // Another plugin (e.g. an IP ban) already denied this connection: nothing
+        // to warm up, the player will not reach the login event anyway.
+        if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
+            return;
+        }
         IpCheckConfig config = plugin.config();
         if (config == null || !config.checkRegistrationIp()) {
             return;
@@ -45,12 +50,21 @@ public final class LoginListener implements Listener {
         plugin.authMe().registrationIp(event.getName());
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    /**
+     * Runs after the ordinary login checks so a plugin that already banned this
+     * address (banip and friends) keeps the decision; our rules only apply to
+     * connections that are still allowed at this point.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onLogin(PlayerLoginEvent event) {
         Player player = event.getPlayer();
         InetAddress address = event.getAddress();
         IpCheckConfig config = plugin.config();
         if (address == null || config == null) {
+            return;
+        }
+        if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) {
+            // Already denied by a higher-priority check (IP ban, whitelist, ...).
             return;
         }
         boolean bypassed = player.hasPermission("ipcheck.bypass")
@@ -172,7 +186,7 @@ public final class LoginListener implements Listener {
             plugin.geoService().lookup(ip, false);
         }
         if (config.reputation().enabled()) {
-            plugin.warmReputation(ip);
+            plugin.checkJoinReputation(player, ip);
         }
         if (!config.alts().alertEnabled()) {
             return;

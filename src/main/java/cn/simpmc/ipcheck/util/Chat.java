@@ -2,6 +2,7 @@ package cn.simpmc.ipcheck.util;
 
 import java.util.List;
 
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -38,6 +39,25 @@ public final class Chat {
         }
         for (String line : lines) {
             send(plugin, sender, line);
+        }
+    }
+
+    /** Kicks a player from a background thread by hopping to the main thread. */
+    public static void kick(Plugin plugin, Player player, String message) {
+        Runnable action = () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            player.kick(LegacyComponentSerializer.legacySection().deserialize(message));
+        };
+        if (Bukkit.isPrimaryThread()) {
+            action.run();
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTask(plugin, action);
+        } catch (RuntimeException ignored) {
+            // The plugin is shutting down.
         }
     }
 }

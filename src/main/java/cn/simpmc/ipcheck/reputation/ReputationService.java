@@ -120,11 +120,92 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
         return CompletableFuture.supplyAsync(() -> lookupBlocking(ip, force, current), executor);
     }
 
+    /**
+     * Blocking variant for callers that already run on their own background
+     * thread. Respects the cache and the request pacing, so it is safe to use on
+     * a login/join path without burning quota.
+     */
+    public List<ReputationResult> lookupNow(String ip, boolean force) {
+        Config current = config;
+        if (current.providers().isEmpty()) {
+            return List.of();
+        }
+        return lookupBlocking(ip, force, current);
+    }
+
     public void warm(String ip) {
         lookup(ip, false).exceptionally(throwable -> {
             logger.log(Level.FINE, "代理检测预热失败：" + ip, throwable);
             return List.of();
         });
+    }
+
+    /**
+     * Queries every configured provider in parallel. The local cache is ignored,
+     * nothing short-circuits, and every answer (including failures) is reported
+     * back. Fresh verdicts are written to the cache so later joins benefit.
+     */
+    public ReputationProbe probeAll(String ip) {
+        Config current = config;
+        List<ReputationProvider> providers = current.providers();
+        ReputationProbe probe = new ReputationProbe(
+                providers.stream().map(ReputationProvider::name).toList());
+        if (providers.isEmpty()) {
+            probe.complete(List.of());
+            return probe;
+        }
+        List<CompletableFuture<ReputationProbe.Outcome>> futures = new ArrayList<>(providers.size());
+        for (ReputationProvider provider : providers) {
+            futures.add(probeOne(provider, ip)
+                    .whenComplete((outcome, error) -> probe.markCompleted()));
+        }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .whenComplete((ignored, error) -> probe.complete(
+                        futures.stream().map(CompletableFuture::join).toList()));
+        return probe;
+    }
+
+    private CompletableFuture<ReputationProbe.Outcome> probeOne(ReputationProvider provider, String ip) {
+        String name = provider.name();
+        CompletableFuture<HttpResponse<String>> call;
+        try {
+            call = http.sendAsync(provider.request(ip), HttpResponse.BodyHandlers.ofString());
+        } catch (RuntimeException exception) {
+            return CompletableFuture.completedFuture(
+                    ReputationProbe.Outcome.failed(name, "请求构造失败"));
+        }
+        return call.handle((response, error) -> {
+            if (error != null) {
+                return ReputationProbe.Outcome.failed(name, describe(error));
+            }
+            int status = response.statusCode();
+            if (status == 401 || status == 403) {
+                return ReputationProbe.Outcome.failed(name, "HTTP " + status + "（密钥无效）");
+            }
+            if (status == 429) {
+                return ReputationProbe.Outcome.failed(name, "HTTP 429（触发限流）");
+            }
+            if (status != 200) {
+                return ReputationProbe.Outcome.failed(name, "HTTP " + status);
+            }
+            Optional<ReputationResult> parsed = provider.parse(ip, response.body());
+            if (parsed.isEmpty()) {
+                return ReputationProbe.Outcome.failed(name, "响应无法解析");
+            }
+            long now = System.currentTimeMillis();
+            remember(ip, parsed.get(), now);
+            store.put(ip, parsed.get(), now);
+            return new ReputationProbe.Outcome(name, parsed.get(), null);
+        });
+    }
+
+    private static String describe(Throwable error) {
+        Throwable root = error;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String message = root.getMessage();
+        return root.getClass().getSimpleName() + (message == null ? "" : "：" + message);
     }
 
     private List<ReputationResult> lookupBlocking(String ip, boolean force, Config current) {

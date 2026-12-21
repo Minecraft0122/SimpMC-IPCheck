@@ -27,6 +27,7 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                              boolean blockProxy, boolean blockVpn, boolean blockHosting, boolean blockTor,
                              boolean blockPublicProxy, java.util.List<Integer> blockAsns,
                              int minConfirmations, boolean stopOnBlock,
+                             boolean checkOnJoin, boolean kickOnJoin,
                              Provider iphub, Provider proxyradar, Provider cloudflareAsn,
                              Provider proxycheck, Provider isproxyip, IpInfo ipinfo) {
         public record Provider(boolean enabled, String apiKey) {
@@ -103,6 +104,8 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 reputationAsns,
                 Math.max(1, config.getInt("reputation.min-confirmations", 1)),
                 config.getBoolean("reputation.stop-on-block", true),
+                config.getBoolean("reputation.check-on-join", true),
+                config.getBoolean("reputation.kick-on-join", true),
                 new Reputation.Provider(config.getBoolean("reputation.iphub.enabled", false),
                         config.getString("reputation.iphub.api-key", "")),
                 new Reputation.Provider(config.getBoolean("reputation.proxyradar.enabled", false),
