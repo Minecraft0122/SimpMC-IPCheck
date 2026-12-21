@@ -5,6 +5,7 @@ import java.net.InetAddress;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
@@ -69,21 +70,50 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
     }
 
     /**
-     * Country reported by any cached verdict for this address. Used as a fallback
-     * when the bundled country table does not know the address.
+     * Countries reported for this address by the cached verdicts, ordered by how
+     * many channels agree. Used as the location basis when the bundled APNIC table
+     * has no record for the address.
      */
-    public Optional<String> countryOf(String ip) {
+    public Map<String, List<String>> countriesOf(String ip) {
         Map<String, Cached> cached = memory.get(ip);
         if (cached == null) {
-            return Optional.empty();
+            return Map.of();
         }
-        for (Cached entry : cached.values()) {
-            String code = entry.result().countryCode();
-            if (code != null && !code.isBlank()) {
-                return Optional.of(code.trim().toUpperCase(Locale.ROOT));
+        return groupCountries(cached.values().stream().map(Cached::result).toList());
+    }
+
+    /**
+     * Groups the countries reported by a set of verdicts, most-voted first. A
+     * single disagreeing channel therefore cannot override the majority.
+     */
+    public static Map<String, List<String>> groupCountries(java.util.Collection<ReputationResult> results) {
+        if (results == null || results.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> votes = new LinkedHashMap<>();
+        for (ReputationResult result : results) {
+            if (result == null) {
+                continue;
             }
+            String code = result.countryCode();
+            if (code == null || code.isBlank()) {
+                continue;
+            }
+            votes.computeIfAbsent(code.trim().toUpperCase(Locale.ROOT), key -> new ArrayList<>())
+                    .add(result.provider());
         }
-        return Optional.empty();
+        if (votes.size() <= 1) {
+            return votes;
+        }
+        return votes.entrySet().stream()
+                .sorted((left, right) -> Integer.compare(right.getValue().size(), left.getValue().size()))
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
+                        (left, right) -> left, LinkedHashMap::new));
+    }
+
+    /** The country most channels agree on, or empty when none reported one. */
+    public Optional<String> countryOf(String ip) {
+        return countriesOf(ip).keySet().stream().findFirst();
     }
 
     /** Loads the durable cache into memory; must run after the database is ready. */

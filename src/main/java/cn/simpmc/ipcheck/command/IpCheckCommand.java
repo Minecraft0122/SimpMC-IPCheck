@@ -437,7 +437,7 @@ public final class IpCheckCommand implements TabExecutor {
                 plugin.audit(sender, "检查IP", ip, provider.orElse("none"));
                 return;
             }
-            probeReputation(sender, ip, reputation, provider.orElse("none"));
+            probeReputation(sender, ip, reputation, provider.orElse("none"), country);
         });
     }
 
@@ -447,7 +447,7 @@ public final class IpCheckCommand implements TabExecutor {
      * answer arrives.
      */
     private void probeReputation(CommandSender sender, String ip, ReputationService reputation,
-                                 String providerLabel) {
+                                 String providerLabel, Optional<String> localCountry) {
         ReputationProbe probe = reputation.probeAll(ip);
         msg(sender, "check-probe-started", Map.of("total", String.valueOf(probe.total())));
         if (probe.total() == 0) {
@@ -473,13 +473,13 @@ public final class IpCheckCommand implements TabExecutor {
                 msg(sender, "database-error", Map.of("reason", String.valueOf(error.getMessage())));
                 return;
             }
-            showProbeOutcome(sender, reputation, outcomes);
+            showProbeOutcome(sender, ip, reputation, outcomes, localCountry);
             plugin.audit(sender, "检查IP", ip, providerLabel);
         });
     }
 
-    private void showProbeOutcome(CommandSender sender, ReputationService reputation,
-                                  List<ReputationProbe.Outcome> outcomes) {
+    private void showProbeOutcome(CommandSender sender, String ip, ReputationService reputation,
+                                  List<ReputationProbe.Outcome> outcomes, Optional<String> localCountry) {
         List<ReputationResult> successes = new ArrayList<>();
         for (ReputationProbe.Outcome outcome : outcomes) {
             if (outcome.success()) {
@@ -516,6 +516,17 @@ public final class IpCheckCommand implements TabExecutor {
         } else {
             msg(sender, "check-reputation-allowed",
                     Map.of("min", String.valueOf(reputation.policy().minConfirmations())));
+        }
+        // Country reported by the API channels, used as the location basis whenever
+        // the bundled APNIC table has no record for this address.
+        java.util.Map<String, List<String>> countries = reputation.countriesOf(ip);
+        if (!countries.isEmpty()) {
+            Map.Entry<String, List<String>> top = countries.entrySet().iterator().next();
+            msg(sender, "check-country-api", Map.of(
+                    "country", top.getKey(),
+                    "providers", String.join("、", top.getValue())));
+            msg(sender, localCountry.isEmpty() ? "check-country-api-used" : "check-country-api-reference",
+                    Map.of());
         }
     }
 

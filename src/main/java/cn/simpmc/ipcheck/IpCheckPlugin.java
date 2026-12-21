@@ -318,12 +318,23 @@ public final class IpCheckPlugin extends JavaPlugin {
                 return;
             }
             Optional<ReputationPolicy.Verdict> verdict = service.policy().evaluate(results);
-            if (verdict.isEmpty()) {
+            // The API answers may carry a country even when the bundled table has no
+            // record for this address, so re-run the location check with them.
+            LoginCheck.Decision location = resolvedCountryDecision(ip, current);
+            if (verdict.isEmpty() && location == null) {
                 return;
             }
-            ReputationPolicy.Verdict hit = verdict.get();
-            String detail = hit.provider() + " " + hit.reason()
-                    + (hit.confirmations() > 1 ? "（" + hit.confirmations() + " 个渠道一致）" : "");
+            String kind;
+            String detail;
+            if (verdict.isPresent()) {
+                ReputationPolicy.Verdict hit = verdict.get();
+                kind = "REPUTATION";
+                detail = hit.provider() + " " + hit.reason()
+                        + (hit.confirmations() > 1 ? "（" + hit.confirmations() + " 个渠道一致）" : "");
+            } else {
+                kind = "COUNTRY";
+                detail = "归属地 " + location.provider();
+            }
             boolean bypassed = bypassList.allows(uuid, name);
             Player online = Bukkit.getPlayer(uuid);
             if (online != null && online.hasPermission("ipcheck.bypass")) {
@@ -332,23 +343,52 @@ public final class IpCheckPlugin extends JavaPlugin {
             boolean kick = !bypassed && current.reputation().kickOnJoin();
             if (loginAttemptStore != null && current.audit().recordAttempts()) {
                 loginAttemptStore.add(System.currentTimeMillis(), uuid.toString(), name, ip, "current",
-                        "REPUTATION", detail, bypassed || !kick);
+                        kind, detail, bypassed || !kick);
             }
             audit(null, bypassed ? "白名单放行" : (kick ? "进服IP拦截" : "进服IP标记"), name,
-                    "REPUTATION " + detail);
+                    kind + " " + detail);
             if (!kick) {
-                getLogger().info("进服代理校验命中 " + name + "（" + ip + "）：" + detail
+                getLogger().info("进服复核命中 " + name + "（" + ip + "）：" + detail
                         + (bypassed ? "，白名单放行" : "，仅记录"));
                 return;
             }
             Map<String, String> placeholders = new HashMap<>();
             placeholders.put("ip", ip);
-            placeholders.put("provider", hit.provider());
-            placeholders.put("reason", hit.reason());
             placeholders.put("contact", messages.get("contact"));
-            getLogger().info("已踢出 " + name + "（" + ip + "）：代理检测 " + detail);
-            Chat.kick(this, player, messages.format("login-denied-reputation", placeholders));
+            String messageKey;
+            if (verdict.isPresent()) {
+                placeholders.put("provider", verdict.get().provider());
+                placeholders.put("reason", verdict.get().reason());
+                messageKey = "login-denied-reputation";
+            } else {
+                placeholders.put("country", location.provider());
+                placeholders.put("allowed", String.join("、", current.country().allowed()));
+                messageKey = "login-denied-country";
+            }
+            getLogger().info("已踢出 " + name + "（" + ip + "）：" + detail);
+            Chat.kick(this, player, messages.format(messageKey, placeholders));
         });
+    }
+
+    /**
+     * Re-runs the location check now that the API answers are in the cache.
+     *
+     * @return the denial when the country resolved from the APIs is not allowed
+     */
+    private LoginCheck.Decision resolvedCountryDecision(String ip, IpCheckConfig current) {
+        if (!current.country().enabled()) {
+            return null;
+        }
+        java.net.InetAddress address;
+        try {
+            address = IpUtil.parse(ip);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+        LoginCheck.LoginGuards guards = new LoginCheck.LoginGuards(policy, datacenterGuard,
+                ReputationGuard.none(), countryGuard);
+        LoginCheck.Decision decision = LoginCheck.inspect(guards, address, System.currentTimeMillis());
+        return !decision.allowed() && decision.deny() == RulePolicy.Deny.COUNTRY ? decision : null;
     }
 
     public RulePolicy policy() {
@@ -496,16 +536,33 @@ public final class IpCheckPlugin extends JavaPlugin {
         }
         String normalized = IpUtil.normalize(address);
         LoginCheck.Decision local = LoginCheck.inspect(localGuards, address, started);
-        if (!local.allowed()) {
+        ReputationService service = reputationService;
+        boolean canQuery = service != null && !service.config().providers().isEmpty();
+        // A location that the bundled table cannot resolve is worth asking the APIs
+        // for: they often report the country even for brand-new address blocks.
+        boolean countryUnknown = !local.allowed()
+                && local.deny() == RulePolicy.Deny.COUNTRY
+                && ConfiguredCountryGuard.UNKNOWN.equals(local.provider());
+        if (!local.allowed() && !(countryUnknown && canQuery)) {
             return List.of(new FindingStore.Finding(uuid, name, normalized, source, local.deny().name(),
                     ScanMatcher.describe(local), started));
         }
-        ReputationService service = reputationService;
-        if (service == null || !service.policy().active()) {
+        if (!canQuery) {
             return List.of();
         }
         try {
-            List<ReputationResult> verdicts = service.lookup(normalized, false).join();
+            List<ReputationResult> verdicts = service.lookupNow(normalized, false);
+            if (countryUnknown) {
+                // The API answers are cached now, so the guard can resolve the country.
+                LoginCheck.Decision retried = LoginCheck.inspect(localGuards, address, started);
+                if (!retried.allowed()) {
+                    return List.of(new FindingStore.Finding(uuid, name, normalized, source,
+                            retried.deny().name(), ScanMatcher.describe(retried), started));
+                }
+            }
+            if (!service.policy().active()) {
+                return List.of();
+            }
             return service.policy().evaluate(verdicts)
                     .map(verdict -> List.of(new FindingStore.Finding(uuid, name, normalized, source,
                             "REPUTATION", verdict.provider() + " " + verdict.reason()
