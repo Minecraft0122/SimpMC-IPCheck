@@ -1,3 +1,5 @@
+# 文案版本：默认文案有改动时递增；插件启动发现旧版本会自动覆盖为新默认文案（旧文件备份为 messages.yml.bak）
+messages-version: 2
 prefix: '&8[&bIP&8] &r'
 no-permission: '&c无权限。'
 player-not-found: '&c未找到玩家 &e%player%&c。'
@@ -127,3 +129,4 @@ login-denied-country: "&c仅允许以下地区登录：&f%allowed%\n&7IP：&f%ip
 login-denied-history-country: "&c你注册时的 IP 属地不在允许范围：&f%country%\n&7注册 IP：&f%ip%\n%contact%"
 alert-join: '&e[提醒] &f%player% &7IP &f%ip% &7与 &f%count% 个账号相同：%accounts%'
 reload-done: '&a已重载。'
+

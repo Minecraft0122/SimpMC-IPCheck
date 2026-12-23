@@ -21,6 +21,7 @@ class ConfigTemplateTest {
     @Test
     void configTemplateLoads() {
         YamlConfiguration config = load("config.yml");
+        assertEquals(2, config.getInt("config-version"));
         assertEquals("ipcheck.db", config.getString("storage.database-file"));
         assertTrue(config.getBoolean("rules.check-registration-ip"));
         assertTrue(config.getBoolean("country.enabled"));
@@ -74,6 +75,7 @@ class ConfigTemplateTest {
     @Test
     void messagesTemplateHasTheKeysTheCodeUses() {
         YamlConfiguration messages = load("messages.yml");
+        assertEquals(2, messages.getInt("messages-version"));
         for (String key : new String[] {
                 "prefix", "no-permission", "player-not-found", "help-check", "check-header",
                 "check-reputation", "check-reputation-blocked", "check-reputation-allowed",

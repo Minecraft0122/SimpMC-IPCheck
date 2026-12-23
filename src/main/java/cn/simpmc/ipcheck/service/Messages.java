@@ -40,9 +40,26 @@ public final class Messages {
         if (!file.isFile()) {
             plugin.saveResource("messages.yml", false);
         }
+        Map<String, String> bundled = readBundled();
         YamlConfiguration user = YamlConfiguration.loadConfiguration(file);
+        int bundledVersion = version(bundled.get("messages-version"));
+        int userVersion = user.getInt("messages-version", 1);
+        if (userVersion < bundledVersion) {
+            // New default texts: replace the stale template, keep a backup first.
+            try {
+                java.nio.file.Files.copy(file.toPath(),
+                        new File(plugin.getDataFolder(), "messages.yml.bak").toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                plugin.saveResource("messages.yml", true);
+                plugin.getLogger().info("messages.yml 已更新到 v" + bundledVersion
+                        + "，旧文件备份为 messages.yml.bak");
+            } catch (IOException exception) {
+                plugin.getLogger().log(Level.WARNING, "messages.yml 自动更新失败", exception);
+            }
+            return read(file);
+        }
         boolean changed = false;
-        for (Map.Entry<String, String> entry : readBundled().entrySet()) {
+        for (Map.Entry<String, String> entry : bundled.entrySet()) {
             if (!user.isString(entry.getKey())) {
                 user.set(entry.getKey(), entry.getValue());
                 changed = true;
@@ -56,6 +73,17 @@ public final class Messages {
             }
         }
         return read(file);
+    }
+
+    private static int version(String value) {
+        if (value == null) {
+            return 1;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException exception) {
+            return 1;
+        }
     }
 
     private Map<String, String> readBundled() {

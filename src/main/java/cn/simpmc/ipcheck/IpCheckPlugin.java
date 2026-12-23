@@ -196,14 +196,52 @@ public final class IpCheckPlugin extends JavaPlugin {
         if (!file.isFile()) {
             return;
         }
+        int bundledVersion = 1;
         try (InputStream defaults = getResource("config.yml")) {
-            if (defaults != null && ConfigMigrator.migrate(file.toPath(), defaults)) {
-                reloadConfig();
+            if (defaults != null) {
+                org.bukkit.configuration.file.YamlConfiguration bundled =
+                        new org.bukkit.configuration.file.YamlConfiguration();
+                try (java.io.Reader reader = new java.io.InputStreamReader(defaults, StandardCharsets.UTF_8)) {
+                    bundled.load(reader);
+                }
+                bundledVersion = Math.max(1, bundled.getInt("config-version", 1));
+            }
+        } catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException exception) {
+            getLogger().log(Level.WARNING, "读取内置 config.yml 失败", exception);
+        }
+        int userVersion = getConfig().getInt("config-version", 1);
+        try (InputStream defaults = getResource("config.yml")) {
+            boolean changed = defaults != null && ConfigMigrator.migrate(file.toPath(), defaults);
+            if (userVersion < bundledVersion) {
+                writeConfigVersion(file.toPath(), bundledVersion);
+                changed = true;
+                getLogger().info("config.yml 已自动更新到 v" + bundledVersion + "（保留原有配置值）。");
+            } else if (changed) {
                 getLogger().info("config.yml 已追加新版配置项（原有内容未改动）。");
+            }
+            if (changed) {
+                reloadConfig();
             }
         } catch (java.io.IOException exception) {
             getLogger().log(Level.WARNING, "config.yml 自动迁移失败，请手动对照默认配置补齐。", exception);
         }
+    }
+
+    /** Rewrites (or appends) the top-level {@code config-version} line. */
+    private static void writeConfigVersion(Path file, int version) throws java.io.IOException {
+        List<String> lines = new ArrayList<>(java.nio.file.Files.readAllLines(file, StandardCharsets.UTF_8));
+        boolean replaced = false;
+        for (int index = 0; index < lines.size(); index++) {
+            if (lines.get(index).startsWith("config-version:")) {
+                lines.set(index, "config-version: " + version);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            lines.add("config-version: " + version);
+        }
+        java.nio.file.Files.write(file, lines, StandardCharsets.UTF_8);
     }
 
     private boolean startAuthMe() {
@@ -505,39 +543,68 @@ public final class IpCheckPlugin extends JavaPlugin {
         // local checks found nothing, so cached verdicts are reused for free.
         LoginCheck.LoginGuards localGuards = new LoginCheck.LoginGuards(policy, datacenterGuard,
                 ReputationGuard.none(), countryGuard);
-        List<FindingStore.Finding> findings = new ArrayList<>();
-        int accounts = 0;
-        int addresses = 0;
+        List<FindingStore.Finding> findings = java.util.Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.atomic.AtomicInteger accounts = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger addresses = new java.util.concurrent.atomic.AtomicInteger();
         List<String> names = authMe.registeredNames();
         scanTotal.set(names.size());
-        for (String name : names) {
-            try {
-                Optional<AuthProfile> stored = authMe.profile(name);
-                if (stored.isEmpty()) {
-                    continue;
-                }
-                AuthProfile profile = stored.get();
-                accounts++;
-                String registrationIp = profile.registrationIp().orElse(null);
-                String lastLoginIp = profile.lastLoginIp().orElse(null);
-                if (registrationIp != null && !registrationIp.isBlank()) {
-                    addresses++;
-                }
-                if (lastLoginIp != null && !lastLoginIp.isBlank() && !lastLoginIp.equals(registrationIp)) {
-                    addresses++;
-                }
-                String uuid = profile.uuid().map(Object::toString).orElse(null);
-                findings.addAll(scanAddress(uuid, profile.name(), registrationIp, ScanMatcher.SOURCE_REGISTER,
-                        localGuards, started));
-                findings.addAll(scanAddress(uuid, profile.name(), lastLoginIp, ScanMatcher.SOURCE_LAST_LOGIN,
-                        localGuards, started));
-                scanHits.set(findings.size());
-            } finally {
-                scanDone.incrementAndGet();
+        // AuthMe lookups and local range checks are independent per account, so a
+        // small worker pool does the scan; API calls stay paced by their own limiter.
+        int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
+        ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
+            Thread thread = new Thread(task, "IPCheck-Scan");
+            thread.setDaemon(true);
+            return thread;
+        });
+        List<Future<?>> futures = new ArrayList<>(names.size());
+        try {
+            for (String name : names) {
+                futures.add(pool.submit(() -> {
+                    try {
+                        Optional<AuthProfile> stored = authMe.profile(name);
+                        if (stored.isEmpty()) {
+                            return;
+                        }
+                        AuthProfile profile = stored.get();
+                        accounts.incrementAndGet();
+                        String registrationIp = profile.registrationIp().orElse(null);
+                        String lastLoginIp = profile.lastLoginIp().orElse(null);
+                        if (registrationIp != null && !registrationIp.isBlank()) {
+                            addresses.incrementAndGet();
+                        }
+                        if (lastLoginIp != null && !lastLoginIp.isBlank()
+                                && !lastLoginIp.equals(registrationIp)) {
+                            addresses.incrementAndGet();
+                        }
+                        String uuid = profile.uuid().map(Object::toString).orElse(null);
+                        findings.addAll(scanAddress(uuid, profile.name(), registrationIp,
+                                ScanMatcher.SOURCE_REGISTER, localGuards, started));
+                        findings.addAll(scanAddress(uuid, profile.name(), lastLoginIp,
+                                ScanMatcher.SOURCE_LAST_LOGIN, localGuards, started));
+                        scanHits.set(findings.size());
+                    } catch (RuntimeException exception) {
+                        getLogger().log(Level.FINE, "扫描账号失败：" + name, exception);
+                    } finally {
+                        scanDone.incrementAndGet();
+                    }
+                }));
             }
+            for (Future<?> future : futures) {
+                try {
+                    future.get();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (java.util.concurrent.ExecutionException exception) {
+                    getLogger().log(Level.WARNING, "扫描任务异常", exception.getCause());
+                }
+            }
+        } finally {
+            pool.shutdownNow();
         }
-        findingStore.replaceAll(findings).join();
-        return new ScanResult(accounts, addresses, findings.size(), System.currentTimeMillis() - started);
+        findingStore.replaceAll(new ArrayList<>(findings)).join();
+        return new ScanResult(accounts.get(), addresses.get(), findings.size(),
+                System.currentTimeMillis() - started);
     }
 
     public int scanDone() {

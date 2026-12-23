@@ -39,7 +39,8 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
     private final ReputationStore store;
     private final HttpClient http;
     private final ExecutorService executor;
-    private final AtomicLong lastRequestAt = new AtomicLong();
+    /** Last request per provider, so one channel's pacing never blocks another's. */
+    private final Map<String, AtomicLong> lastRequestAt = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Cached>> memory = new ConcurrentHashMap<>();
     private volatile Config config = new Config(List.of(), ReputationPolicy.none(), 0L, 0L, true);
 
@@ -251,7 +252,7 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
                 results.add(cached.result());
                 continue;
             }
-            pace(current.requestIntervalMs());
+            pace(provider.name(), current.requestIntervalMs());
             try {
                 HttpResponse<String> response = http.send(provider.request(ip),
                         HttpResponse.BodyHandlers.ofString());
@@ -307,16 +308,17 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
         return current.cacheSeconds() > 0L && now - fetchedAt < current.cacheSeconds() * 1000L;
     }
 
-    private void pace(long interval) {
+    private void pace(String provider, long interval) {
         if (interval <= 0L) {
             return;
         }
+        AtomicLong lastRequest = lastRequestAt.computeIfAbsent(provider, key -> new AtomicLong());
         while (true) {
-            long last = lastRequestAt.get();
+            long last = lastRequest.get();
             long now = System.currentTimeMillis();
             long wait = last + interval - now;
             if (wait <= 0L) {
-                if (lastRequestAt.compareAndSet(last, now)) {
+                if (lastRequest.compareAndSet(last, now)) {
                     return;
                 }
                 continue;

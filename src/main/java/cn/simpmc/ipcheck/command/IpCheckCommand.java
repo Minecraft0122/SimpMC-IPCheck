@@ -216,7 +216,10 @@ public final class IpCheckCommand implements TabExecutor {
                     + " 个账号，命中 " + plugin.scanHits() + " 条，已用时 "
                     + ((System.currentTimeMillis() - plugin.scanStartedAt()) / 1000L) + " 秒";
             plugin.getLogger().info(plain);
-            Chat.send(plugin, sender, "§7" + plain);
+            // Console already got the line above; only players need the chat copy.
+            if (!(sender instanceof org.bukkit.command.ConsoleCommandSender)) {
+                Chat.send(plugin, sender, "§7" + plain);
+            }
         }, 100L, 100L);
         started.get().whenComplete((result, error) -> {
             if (ticker[0] != null) {
@@ -477,7 +480,10 @@ public final class IpCheckCommand implements TabExecutor {
             String plain = "查询 " + ip + " 进度：" + probe.completed() + "/" + probe.total()
                     + "（已用时 " + (probe.elapsedMillis() / 1000L) + " 秒）";
             plugin.getLogger().info(plain);
-            Chat.send(plugin, sender, "§7" + plain);
+            // Console already got the line above; only players need the chat copy.
+            if (!(sender instanceof org.bukkit.command.ConsoleCommandSender)) {
+                Chat.send(plugin, sender, "§7" + plain);
+            }
         }, 100L, 100L);
         probe.result().whenComplete((outcomes, error) -> {
             if (ticker[0] != null) {

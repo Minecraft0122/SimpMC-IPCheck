@@ -19,7 +19,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.3.0.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.3.1.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -79,7 +79,7 @@ powershell -File tools\build.ps1
 powershell -File tools\build.ps1 -SkipData -Offline
 ```
 
-产物：`target/SimpMC-IPCheck-1.3.0.jar`
+产物：`target/SimpMC-IPCheck-1.3.1.jar`
 
 ## 许可
 
@@ -87,7 +87,7 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本：**1.3.0**
+当前版本：**1.3.1**
 
 本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
 
@@ -104,3 +104,11 @@ pwsh -File tools\release.ps1 -Version 1.1.0
 脚本会依次完成：校验版本号未被占用 → 改写 `pom.xml` → 构建 → 提交 → 打 `v1.1.0` 标签 → 推送 → 创建 GitHub Release 并上传 jar。
 
 只改文档、脚本等不影响插件的提交可以不升版本，但**只要动了 `src/main` 就必须升**。
+
+### 配置 / 文案的自动更新
+
+- `config.yml` 与 `messages.yml` 头部各有一个版本号（`config-version`、`messages-version`）
+- 默认配置或默认文案有改动时，把对应版本号 +1；插件启动时发现文件版本旧了会自动更新：
+  - `config.yml`：自动补齐新增项、迁移改名（`datacenter` → `builtin`），**保留你的配置值**
+  - `messages.yml`：用新的默认文案覆盖，旧文件备份为 `messages.yml.bak`
+- 修改默认配置或默认文案的提交里，记得同时递增这两个版本号

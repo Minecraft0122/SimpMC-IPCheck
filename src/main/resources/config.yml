@@ -1,4 +1,6 @@
 # SimpMC-IPCheck 主配置
+# 配置版本：默认配置有改动时递增，插件启动时会自动迁移旧文件
+config-version: 2
 
 storage:
   # SQLite 数据库文件，位于插件数据目录
