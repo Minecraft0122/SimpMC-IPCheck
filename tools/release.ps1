@@ -50,18 +50,19 @@ try {
         throw '未能从 pom.xml 读取当前版本号'
     }
     $current = $match.Groups[2].Value
-    if ($current -eq $Version) {
-        throw "当前版本已是 $Version，请提升版本号"
-    }
-
     $existingTag = git tag -l "v$Version"
-    if ($existingTag) {
+    if ($existingTag -or (git ls-remote --tags origin "refs/tags/v$Version")) {
         throw "标签 v$Version 已存在，不能重复发布"
     }
 
-    Write-Host "版本：$current -> $Version"
-    $pom = [regex]::Replace($pom, $pattern, { param($m) $m.Groups[1].Value + $Version + $m.Groups[3].Value })
-    [System.IO.File]::WriteAllText($pomPath, $pom, (New-Object System.Text.UTF8Encoding($false)))
+    if ($current -eq $Version) {
+        # 版本号已在 pom 中（例如上一次发布被撤回），且没有同名标签，可以直接发布
+        Write-Host "版本 $Version 尚未发布，直接发布"
+    } else {
+        Write-Host "版本：$current -> $Version"
+        $pom = [regex]::Replace($pom, $pattern, { param($m) $m.Groups[1].Value + $Version + $m.Groups[3].Value })
+        [System.IO.File]::WriteAllText($pomPath, $pom, (New-Object System.Text.UTF8Encoding($false)))
+    }
 
     if (-not $SkipBuild) {
         Write-Host '构建中（mvn package）'
