@@ -41,9 +41,32 @@ public final class ConfigMigrator {
 
         Map<String, int[]> userRanges = sectionRanges(userLines);
         Set<String> userKeys = userRanges.keySet();
+        boolean changed = false;
+
+        // "datacenter" was renamed to "builtin": rename the section in place so
+        // the user's own values survive instead of getting the default block.
+        if (userKeys.contains("datacenter") && !userKeys.contains("builtin")) {
+            for (int index = 0; index < userLines.size(); index++) {
+                if (userLines.get(index).startsWith("datacenter:")) {
+                    userLines.set(index, "builtin:" + userLines.get(index).substring("datacenter:".length()));
+                    break;
+                }
+            }
+            changed = true;
+            userRanges = sectionRanges(userLines);
+            userKeys = userRanges.keySet();
+        }
+
+        // Older versions kept ASN lists inside sections; when present, the code
+        // still merges them, so do not append a default top-level list on top.
+        boolean legacyAsns = hasChild(userLines, userRanges, "builtin", "block-asns")
+                || hasChild(userLines, userRanges, "reputation", "block-asns");
         List<Section> missingSections = new ArrayList<>();
         List<Section> existingSections = new ArrayList<>();
         for (Section section : sections) {
+            if ("block-asns".equals(section.key()) && legacyAsns) {
+                continue;
+            }
             if (userKeys.contains(section.key())) {
                 existingSections.add(section);
             } else {
@@ -51,7 +74,6 @@ public final class ConfigMigrator {
             }
         }
 
-        boolean changed = false;
         // Insert child entries bottom-up so earlier line numbers stay valid.
         for (int index = existingSections.size() - 1; index >= 0; index--) {
             Section section = existingSections.get(index);
@@ -175,6 +197,15 @@ public final class ConfigMigrator {
             }
         }
         return keys;
+    }
+
+    private static boolean hasChild(List<String> lines, Map<String, int[]> ranges, String section,
+                                    String child) {
+        int[] range = ranges.get(section);
+        if (range == null) {
+            return false;
+        }
+        return childKeys(lines, range[0], range[1]).contains(child);
     }
 
     private static List<String> readAll(InputStream stream) throws IOException {

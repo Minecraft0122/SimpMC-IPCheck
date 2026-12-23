@@ -6,7 +6,7 @@
 
     <groupId>cn.simpmc</groupId>
     <artifactId>simpmc-ipcheck</artifactId>
-    <version>1.2.1</version>
+    <version>1.3.0</version>
     <packaging>jar</packaging>
 
     <name>SimpMC-IPCheck</name>
@@ -78,6 +78,17 @@
             </resource>
         </resources>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.3.1</version>
+                <configuration>
+                    <!-- 压缩后的国家数据是二进制，不能参与文本过滤 -->
+                    <nonFilteredFileExtensions>
+                        <nonFilteredFileExtension>gz</nonFilteredFileExtension>
+                    </nonFilteredFileExtensions>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

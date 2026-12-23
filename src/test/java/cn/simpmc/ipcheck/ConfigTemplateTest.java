@@ -28,15 +28,15 @@ class ConfigTemplateTest {
         assertTrue(config.getBoolean("rules.blacklist-enabled"));
         assertFalse(config.getBoolean("rules.whitelist.enabled"));
 
-        assertTrue(config.getBoolean("datacenter.enabled"));
-        assertTrue(config.getBoolean("datacenter.update.enabled"));
-        assertEquals(24, config.getInt("datacenter.update.interval-hours"));
-        assertTrue(config.getBoolean("datacenter.update.cloudflare"));
-        assertFalse(config.getStringList("datacenter.update.fallback-urls").isEmpty());
-        assertTrue(config.getInt("datacenter.update.timeout-seconds") <= 15);
-        assertFalse(config.getStringList("datacenter.block-providers").isEmpty());
+        assertTrue(config.getBoolean("builtin.enabled"));
+        assertTrue(config.getBoolean("builtin.update.enabled"));
+        assertEquals(24, config.getInt("builtin.update.interval-hours"));
+        assertTrue(config.getBoolean("builtin.update.cloudflare"));
+        assertFalse(config.getStringList("builtin.update.fallback-urls").isEmpty());
+        assertTrue(config.getInt("builtin.update.timeout-seconds") <= 15);
+        assertFalse(config.getStringList("builtin.block-providers").isEmpty());
 
-        assertEquals(12, config.getIntegerList("reputation.block-asns").size());
+        assertEquals(12, config.getIntegerList("block-asns").size());
         assertEquals(43200, config.getInt("reputation.cache-seconds"));
         assertEquals(1, config.getInt("reputation.min-confirmations"));
         assertTrue(config.getBoolean("reputation.stop-on-block"));

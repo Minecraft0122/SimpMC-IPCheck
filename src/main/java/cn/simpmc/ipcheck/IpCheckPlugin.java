@@ -74,6 +74,7 @@ import cn.simpmc.ipcheck.reputation.IsProxyIpProvider;
 import cn.simpmc.ipcheck.reputation.ProxyRadarProvider;
 import cn.simpmc.ipcheck.reputation.ProxyCheckProvider;
 import cn.simpmc.ipcheck.reputation.ReputationPolicy;
+import cn.simpmc.ipcheck.reputation.ReputationProbe;
 import cn.simpmc.ipcheck.reputation.ReputationProvider;
 import cn.simpmc.ipcheck.reputation.ReputationService;
 import cn.simpmc.ipcheck.reputation.ReputationResult;
@@ -124,6 +125,13 @@ public final class IpCheckPlugin extends JavaPlugin {
     private BukkitTask maintenanceTask;
     private ExecutorService backgroundExecutor;
     private final AtomicBoolean scanRunning = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicInteger scanDone =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger scanTotal =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger scanHits =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private volatile long scanStartedAt;
 
     @Override
     public void onEnable() {
@@ -172,7 +180,7 @@ public final class IpCheckPlugin extends JavaPlugin {
             getLogger().info("SimpMC-IPCheck 已启用（注册IP检查："
                     + (config.checkRegistrationIp() ? "开" : "关")
                     + "，IP白名单模式：" + (config.whitelistEnabled() ? "开" : "关")
-                    + "，机房拦截：" + (config.datacenter().enabled() ? "开" : "关")
+                    + "，机房拦截：" + (config.builtin().enabled() ? "开" : "关")
                     + "，归属地查询：" + (config.geo().enabled() ? "开" : "关") + "）。");
         } catch (Throwable throwable) {
             getLogger().log(Level.SEVERE, "SimpMC-IPCheck 启动失败", throwable);
@@ -488,6 +496,9 @@ public final class IpCheckPlugin extends JavaPlugin {
 
     private ScanResult scanAuthMe() {
         long started = System.currentTimeMillis();
+        scanStartedAt = started;
+        scanDone.set(0);
+        scanHits.set(0);
         // Local guards only: the API is consulted afterwards, and only when the
         // local checks found nothing, so cached verdicts are reused for free.
         LoginCheck.LoginGuards localGuards = new LoginCheck.LoginGuards(policy, datacenterGuard,
@@ -495,29 +506,52 @@ public final class IpCheckPlugin extends JavaPlugin {
         List<FindingStore.Finding> findings = new ArrayList<>();
         int accounts = 0;
         int addresses = 0;
-        for (String name : authMe.registeredNames()) {
-            Optional<AuthProfile> stored = authMe.profile(name);
-            if (stored.isEmpty()) {
-                continue;
+        List<String> names = authMe.registeredNames();
+        scanTotal.set(names.size());
+        for (String name : names) {
+            try {
+                Optional<AuthProfile> stored = authMe.profile(name);
+                if (stored.isEmpty()) {
+                    continue;
+                }
+                AuthProfile profile = stored.get();
+                accounts++;
+                String registrationIp = profile.registrationIp().orElse(null);
+                String lastLoginIp = profile.lastLoginIp().orElse(null);
+                if (registrationIp != null && !registrationIp.isBlank()) {
+                    addresses++;
+                }
+                if (lastLoginIp != null && !lastLoginIp.isBlank() && !lastLoginIp.equals(registrationIp)) {
+                    addresses++;
+                }
+                String uuid = profile.uuid().map(Object::toString).orElse(null);
+                findings.addAll(scanAddress(uuid, profile.name(), registrationIp, ScanMatcher.SOURCE_REGISTER,
+                        localGuards, started));
+                findings.addAll(scanAddress(uuid, profile.name(), lastLoginIp, ScanMatcher.SOURCE_LAST_LOGIN,
+                        localGuards, started));
+                scanHits.set(findings.size());
+            } finally {
+                scanDone.incrementAndGet();
             }
-            AuthProfile profile = stored.get();
-            accounts++;
-            String registrationIp = profile.registrationIp().orElse(null);
-            String lastLoginIp = profile.lastLoginIp().orElse(null);
-            if (registrationIp != null && !registrationIp.isBlank()) {
-                addresses++;
-            }
-            if (lastLoginIp != null && !lastLoginIp.isBlank() && !lastLoginIp.equals(registrationIp)) {
-                addresses++;
-            }
-            String uuid = profile.uuid().map(Object::toString).orElse(null);
-            findings.addAll(scanAddress(uuid, profile.name(), registrationIp, ScanMatcher.SOURCE_REGISTER,
-                    localGuards, started));
-            findings.addAll(scanAddress(uuid, profile.name(), lastLoginIp, ScanMatcher.SOURCE_LAST_LOGIN,
-                    localGuards, started));
         }
         findingStore.replaceAll(findings).join();
         return new ScanResult(accounts, addresses, findings.size(), System.currentTimeMillis() - started);
+    }
+
+    public int scanDone() {
+        return scanDone.get();
+    }
+
+    public int scanTotal() {
+        return scanTotal.get();
+    }
+
+    public int scanHits() {
+        return scanHits.get();
+    }
+
+    public long scanStartedAt() {
+        return scanStartedAt;
     }
 
     /** Local checks first, then the reputation APIs when nothing local matched. */
@@ -790,10 +824,10 @@ public final class IpCheckPlugin extends JavaPlugin {
             datacenterTask = null;
         }
         IpCheckConfig current = config;
-        if (current == null || !current.datacenter().update().enabled()) {
+        if (current == null || !current.builtin().update().enabled()) {
             return;
         }
-        long intervalMillis = current.datacenter().update().intervalHours() * 3_600_000L;
+        long intervalMillis = current.builtin().update().intervalHours() * 3_600_000L;
         long last = DatacenterFiles.lastUpdate(datacenterCacheDirectory());
         long age = last > 0L ? System.currentTimeMillis() - last : Long.MAX_VALUE;
         long waitMillis = age < intervalMillis ? intervalMillis - age : 60_000L;
@@ -817,7 +851,7 @@ public final class IpCheckPlugin extends JavaPlugin {
                 return;
             }
             try {
-                Download download = downloadDatacenter(current.datacenter().update());
+                Download download = downloadDatacenter(current.builtin().update());
                 int total = bundledProviders.size();
                 int failed = download.failed().size();
                 if (failed > 0) {
@@ -860,7 +894,7 @@ public final class IpCheckPlugin extends JavaPlugin {
         });
     }
 
-    private Download downloadDatacenter(IpCheckConfig.Datacenter.Update update) {
+    private Download downloadDatacenter(IpCheckConfig.Builtin.Update update) {
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(Math.min(5L, Math.max(3, update.timeoutSeconds()))))
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -1063,9 +1097,9 @@ public final class IpCheckPlugin extends JavaPlugin {
         if (datacenterDatabase == null || current == null) {
             return DatacenterGuard.none();
         }
-        List<String> providers = new ArrayList<>(current.datacenter().blockProviders());
-        providers.addAll(AsnCatalog.providersOf(current.datacenter().blockAsns()));
-        var unknownAsns = AsnCatalog.unknownAsns(current.datacenter().blockAsns());
+        List<String> providers = new ArrayList<>(current.builtin().blockProviders());
+        providers.addAll(AsnCatalog.providersOf(current.blockAsns()));
+        var unknownAsns = AsnCatalog.unknownAsns(current.blockAsns());
         if (!unknownAsns.isEmpty()) {
             getLogger().warning("以下 ASN 不在内置目录中，无法匹配：" + unknownAsns);
         }
@@ -1074,22 +1108,32 @@ public final class IpCheckPlugin extends JavaPlugin {
                 getLogger().warning("未知的数据源「" + provider + "」，请检查 datacenter/index.txt。");
             }
         }
-        return new ConfiguredDatacenterGuard(datacenterDatabase, current.datacenter().enabled(), providers);
+        return new ConfiguredDatacenterGuard(datacenterDatabase, current.builtin().enabled(), providers);
     }
 
     private CountryDatabase loadCountryDatabase() {
         Map<String, List<String>> ranges = new LinkedHashMap<>();
-        for (String line : readResource("country/" + DatacenterFiles.INDEX)) {
-            String code = line.replace("\uFEFF", "").trim();
-            if (code.isEmpty() || code.startsWith("#")) {
-                continue;
+        java.io.InputStream raw = getResource("country/all.txt.gz");
+        if (raw == null) {
+            getLogger().warning("内置国家/地区数据缺失（country/all.txt.gz），国家检查将无法识别任何地址。");
+            return CountryDatabase.from(ranges);
+        }
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.util.zip.GZIPInputStream(raw), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int split = line.lastIndexOf(' ');
+                if (split <= 0) {
+                    continue;
+                }
+                String cidr = line.substring(0, split).trim();
+                String code = line.substring(split + 1).trim().toUpperCase(Locale.ROOT);
+                if (!cidr.isEmpty() && !code.isEmpty()) {
+                    ranges.computeIfAbsent(code, key -> new ArrayList<>()).add(cidr);
+                }
             }
-            List<String> lines = readResource("country/" + code + ".txt");
-            if (lines.isEmpty()) {
-                getLogger().warning("内置数据缺少国家/地区「" + code + "」的网段文件。");
-                continue;
-            }
-            ranges.put(code, lines);
+        } catch (java.io.IOException exception) {
+            getLogger().log(Level.SEVERE, "读取内置国家/地区数据失败", exception);
         }
         CountryDatabase loaded = CountryDatabase.from(ranges);
         getLogger().info("已加载 " + loaded.rangeCount() + " 条国家/地区网段，共 "
@@ -1193,7 +1237,7 @@ public final class IpCheckPlugin extends JavaPlugin {
         }
         ReputationPolicy policy = settings.enabled()
                 ? ReputationPolicy.of(settings.blockProxy(), settings.blockVpn(), settings.blockHosting(),
-                        settings.blockTor(), settings.blockPublicProxy(), settings.blockAsns(),
+                        settings.blockTor(), settings.blockPublicProxy(), current.blockAsns(),
                         settings.minConfirmations())
                 : ReputationPolicy.none();
         service.apply(new ReputationService.Config(List.copyOf(providers), policy, settings.cacheSeconds(),
@@ -1201,11 +1245,49 @@ public final class IpCheckPlugin extends JavaPlugin {
         if (!providers.isEmpty()) {
             getLogger().info("代理检测源：" + providers.stream().map(ReputationProvider::name)
                     .collect(Collectors.joining("、")));
+            runReputationSelfTest();
         }
-        List<Integer> remoteOnly = AsnCatalog.withoutLocalRanges(settings.blockAsns());
+        List<Integer> remoteOnly = AsnCatalog.withoutLocalRanges(current.blockAsns());
         if (!remoteOnly.isEmpty() && providers.isEmpty()) {
             getLogger().info("ASN " + remoteOnly + " 没有内置段表，且未启用任何代理检测源，暂时无法匹配。");
         }
+    }
+
+    /**
+     * After a channel is configured, sends one live request for 8.8.8.8 to every
+     * enabled provider and logs whether the answer looks usable. Runs off the
+     * main thread; the result is for the console, players are never affected.
+     */
+    private void runReputationSelfTest() {
+        ReputationService service = reputationService;
+        if (service == null) {
+            return;
+        }
+        submitAsync(() -> {
+            try {
+                List<ReputationProbe.Outcome> outcomes = service.probeAll("8.8.8.8").result().join();
+                for (ReputationProbe.Outcome outcome : outcomes) {
+                    String name = DisplayNames.of(outcome.provider());
+                    if (!outcome.success()) {
+                        getLogger().warning("渠道自检 8.8.8.8 → " + name + " 失败：" + outcome.error());
+                        continue;
+                    }
+                    ReputationResult result = outcome.result();
+                    getLogger().info("渠道自检 8.8.8.8 → " + name + " 成功：Proxy="
+                            + yesNo(result.proxy()) + " VPN=" + yesNo(result.vpn())
+                            + " Hosting=" + yesNo(result.hosting()) + " TOR=" + yesNo(result.tor())
+                            + " ASN=" + (result.asn() == null ? "-" : result.asn())
+                            + " 属地=" + (result.countryCode() == null || result.countryCode().isBlank()
+                                    ? "-" : result.countryCode()));
+                }
+            } catch (RuntimeException exception) {
+                getLogger().log(Level.WARNING, "渠道自检失败", exception);
+            }
+        });
+    }
+
+    private static String yesNo(boolean value) {
+        return value ? "是" : "否";
     }
 
     private void scheduleMaintenance() {

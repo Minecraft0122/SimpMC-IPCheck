@@ -8,7 +8,7 @@
 
 - **历史 IP 校验**：读取 AuthMe 的注册 IP（首次登录）与最近登录 IP，注册时就不合规的账号即使换网也无法进入
 - **机房 / 代理库（离线）**：内置 75 个数据源、约 1.2 MB 网段，含国内外云厂商、长尾机房、防弹机房、Tor / VPN，登录判定不产生任何网络请求
-- **国家 / 地区限制**：默认只允许中国大陆（内置 CN / HK / MO / TW 网段，来自 APNIC）；本地库查不到时，用 API 返回的归属地作为判定依据（多渠取多数）
+- **国家 / 地区限制**：默认只允许中国大陆；内置全球 200+ 国家/地区网段（五大 RIR 汇总）；本地库查不到时，用 API 返回的归属地作为判定依据（多渠取多数）
 - **代理检测 API（可选）**：IPHub、ProxyRadar、proxycheck.io、isproxyip、ipinfo（含 Lite 套餐）、Cloudflare Radar(ASN)，支持多渠交叉校验
 - **进服复核**：玩家进服后异步再问一次代理 API，命中违规直接踢出，全程不阻塞主线程；命中缓存时不消耗额度
 - **指令并发查询**：`/ipcheck check` 一次性并发请求全部渠道、不读缓存、不提前中止，每 5 秒报告进度，完成后输出每个渠道的原始结果（含失败原因）
@@ -52,8 +52,10 @@
 
 - `rules.check-registration-ip`：是否用 AuthMe 注册 IP 做历史校验（默认开）
 - `country.enabled` / `country.allowed`：国家限制，默认只允许 `CN`
-- `datacenter.block-providers`：默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
-- `datacenter.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像
+- `builtin.block-providers`：内置离线查询库中默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
+- `builtin.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像
+- `block-asns`（顶层）：所有渠道通用的 ASN 黑名单——既按内置段表映射到数据源，也作用于 API 返回的 ASN
+- 旧版的 `datacenter.*` 与 `reputation.block-asns` 仍可读，升级时会自动把 `datacenter` 改名为 `builtin`
 - `reputation.*`：六个检测渠道的密钥与开关；`min-confirmations` 控制几渠一致才拦截，`stop-on-block` 命中即停以省额度
 - `reputation.check-on-join` / `kick-on-join`：进服后异步复核，命中是否踢人（覆盖代理特征与 API 归属地）
 - 玩家白名单在独立的 `whitelist.yml`
@@ -65,7 +67,7 @@
 - [rezmoss/cloud-provider-ip-addresses](https://github.com/rezmoss/cloud-provider-ip-addresses)（CC0-1.0）：67 个云 / CDN / VPN 数据源
 - [Cloudflare 公开接口](https://api.cloudflare.com/client/v4/ips)：Cloudflare 边缘段与 JD 云段
 - [RIPEstat](https://stat.ripe.net)：中国云厂商、长尾机房、防弹机房的 BGP 宣告（网易、字节、腾讯、金山云、UCloud、淘宝 CDN、Aeza、M247、靠谱云、FlokiNET、xTom 等）
-- [APNIC delegated stats](https://ftp.apnic.net/stats/apnic/delegated-apnic-latest)：国家 / 地区网段
+- 五大 RIR（APNIC / ARIN / RIPE / LACNIC / AFRINIC）delegated stats：全球 200+ 国家/地区网段（gzip 内置，约 1.1 MB）
 
 ## 构建
 

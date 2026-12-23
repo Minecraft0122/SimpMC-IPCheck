@@ -66,4 +66,20 @@ class ConfigMigratorTest {
         // the user's own value must survive
         assertTrue(migrated.contains("reputation:\n  enabled: true"));
     }
+
+    @Test
+    void renamesLegacyDatacenterToBuiltin() throws Exception {
+        Path file = directory.resolve("legacy.yml");
+        Files.writeString(file, "datacenter:\n  enabled: false\n  block-providers:\n    - tor\n  block-asns:\n    - 24940\nreputation:\n  block-asns:\n    - 1234\n");
+        try (InputStream bundled = Files.newInputStream(BUNDLED)) {
+            assertTrue(ConfigMigrator.migrate(file, bundled));
+        }
+        String migrated = Files.readString(file);
+        assertFalse(migrated.contains("\ndatacenter:"));
+        assertTrue(migrated.contains("builtin:"));
+        assertTrue(migrated.contains("enabled: false"));
+        assertTrue(migrated.contains("- tor"));
+        // Legacy ASN lists stay in place; the default top-level block-asns is not appended on top.
+        assertFalse(migrated.contains("\nblock-asns:"));
+    }
 }

@@ -207,7 +207,21 @@ public final class IpCheckCommand implements TabExecutor {
             return;
         }
         msg(sender, "scan-started", Map.of());
+        BukkitTask[] ticker = new BukkitTask[1];
+        ticker[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (started.get().isDone()) {
+                return;
+            }
+            String plain = "扫描进度：" + plugin.scanDone() + "/" + plugin.scanTotal()
+                    + " 个账号，命中 " + plugin.scanHits() + " 条，已用时 "
+                    + ((System.currentTimeMillis() - plugin.scanStartedAt()) / 1000L) + " 秒";
+            plugin.getLogger().info(plain);
+            Chat.send(plugin, sender, "§7" + plain);
+        }, 100L, 100L);
         started.get().whenComplete((result, error) -> {
+            if (ticker[0] != null) {
+                ticker[0].cancel();
+            }
             if (error != null) {
                 plugin.getLogger().log(Level.WARNING, "AuthMe 扫描失败", error);
                 msg(sender, "database-error", Map.of("reason", String.valueOf(error.getMessage())));

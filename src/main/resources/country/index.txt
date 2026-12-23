@@ -1,7 +1,0 @@
-# 内置国家/地区网段列表。
-# 由 tools/update-country-lists.ps1 从 APNIC 官方分配数据生成。
-# 每行一个两位国家/地区代码：<代码>.txt 必须与本文件同级。
-CN
-HK
-MO
-TW

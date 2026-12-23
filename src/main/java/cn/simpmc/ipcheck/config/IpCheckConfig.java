@@ -1,11 +1,14 @@
 package cn.simpmc.ipcheck.config;
 
+import java.util.LinkedHashSet;
 import org.bukkit.configuration.file.FileConfiguration;
 
 /** Immutable snapshot of config.yml. */
 public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Alts alts,
-                            boolean blacklistEnabled, boolean whitelistEnabled, Datacenter datacenter,
-                            Reputation reputation, Country country, Audit audit, Geo geo, String consoleName) {
+                            boolean blacklistEnabled, boolean whitelistEnabled, Builtin builtin,
+                            java.util.List<Integer> blockAsns,
+                            Reputation reputation, Country country, Audit audit, Geo geo,
+                            String consoleName) {
 
     public static final String DEFAULT_ENDPOINT =
             "http://ip-api.com/json/%ip%?fields=status,country,regionName,city,isp,as,proxy,hosting,query";
@@ -16,8 +19,11 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
     public record Audit(boolean enabled, int retentionDays, boolean recordAttempts) {
     }
 
-    public record Datacenter(boolean enabled, java.util.List<String> blockProviders,
-                             java.util.List<Integer> blockAsns, Update update) {
+    /**
+     * The bundled offline range lists: the default query channel that needs no
+     * network access. "datacenter" was its old config name, still accepted.
+     */
+    public record Builtin(boolean enabled, java.util.List<String> blockProviders, Update update) {
         public record Update(boolean enabled, int intervalHours, String baseUrl, boolean cloudflare,
                              int timeoutSeconds, java.util.List<String> fallbackUrls) {
         }
@@ -25,7 +31,7 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
 
     public record Reputation(boolean enabled, long cacheSeconds, long requestIntervalMs,
                              boolean blockProxy, boolean blockVpn, boolean blockHosting, boolean blockTor,
-                             boolean blockPublicProxy, java.util.List<Integer> blockAsns,
+                             boolean blockPublicProxy,
                              int minConfirmations, boolean stopOnBlock,
                              boolean checkOnJoin, boolean kickOnJoin,
                              Provider iphub, Provider proxyradar, Provider cloudflareAsn,
@@ -66,32 +72,30 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
         boolean blacklistEnabled = config.getBoolean("rules.blacklist-enabled", true);
         boolean whitelistEnabled = config.getBoolean("rules.whitelist.enabled", false);
 
-        java.util.List<String> blockProviders = config.contains("datacenter.block-providers")
-                ? config.getStringList("datacenter.block-providers")
+        // New section name is "builtin"; the old "datacenter" key keeps working.
+        String prefix = config.contains("builtin") ? "builtin" : "datacenter";
+        java.util.List<String> blockProviders = config.contains(prefix + ".block-providers")
+                ? config.getStringList(prefix + ".block-providers")
                 : DEFAULT_BLOCK_PROVIDERS;
-        java.util.List<Integer> blockAsns = config.contains("datacenter.block-asns")
-                ? config.getIntegerList("datacenter.block-asns")
-                : java.util.List.of();
-        String baseUrl = config.getString("datacenter.update.base-url",
+        String baseUrl = config.getString(prefix + ".update.base-url",
                 "https://raw.githubusercontent.com/rezmoss/cloud-provider-ip-addresses/main");
-        java.util.List<String> fallbackUrls = config.contains("datacenter.update.fallback-urls")
-                ? config.getStringList("datacenter.update.fallback-urls")
+        java.util.List<String> fallbackUrls = config.contains(prefix + ".update.fallback-urls")
+                ? config.getStringList(prefix + ".update.fallback-urls")
                 : DEFAULT_FALLBACK_URLS;
-        Datacenter.Update update = new Datacenter.Update(
-                config.getBoolean("datacenter.update.enabled", true),
-                Math.max(1, config.getInt("datacenter.update.interval-hours", 24)),
+        Builtin.Update update = new Builtin.Update(
+                config.getBoolean(prefix + ".update.enabled", true),
+                Math.max(1, config.getInt(prefix + ".update.interval-hours", 24)),
                 baseUrl == null || baseUrl.isBlank()
                         ? "https://raw.githubusercontent.com/rezmoss/cloud-provider-ip-addresses/main"
                         : baseUrl.trim(),
-                config.getBoolean("datacenter.update.cloudflare", true),
-                Math.max(3, config.getInt("datacenter.update.timeout-seconds", 8)),
+                config.getBoolean(prefix + ".update.cloudflare", true),
+                Math.max(3, config.getInt(prefix + ".update.timeout-seconds", 8)),
                 java.util.List.copyOf(fallbackUrls));
-        Datacenter datacenter = new Datacenter(
-                config.getBoolean("datacenter.enabled", true), blockProviders, blockAsns, update);
+        Builtin builtin = new Builtin(config.getBoolean(prefix + ".enabled", true), blockProviders, update);
 
-        java.util.List<Integer> reputationAsns = config.contains("reputation.block-asns")
-                ? config.getIntegerList("reputation.block-asns")
-                : DEFAULT_BLOCK_ASNS;
+        // One ASN block list for every channel: bundled range tables and API answers.
+        java.util.List<Integer> blockAsns = readBlockAsns(config);
+
         Reputation reputation = new Reputation(
                 config.getBoolean("reputation.enabled", true),
                 Math.max(0L, config.getLong("reputation.cache-seconds", 43200L)),
@@ -101,7 +105,6 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 config.getBoolean("reputation.block-hosting", false),
                 config.getBoolean("reputation.block-tor", true),
                 config.getBoolean("reputation.block-public-proxy", true),
-                reputationAsns,
                 Math.max(1, config.getInt("reputation.min-confirmations", 1)),
                 config.getBoolean("reputation.stop-on-block", true),
                 config.getBoolean("reputation.check-on-join", true),
@@ -152,12 +155,37 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 alts,
                 blacklistEnabled,
                 whitelistEnabled,
-                datacenter,
+                builtin,
+                blockAsns,
                 reputation,
                 country,
                 audit,
                 geo,
                 consoleName == null || consoleName.isBlank() ? "Console" : consoleName);
+    }
+
+    /**
+     * Reads the unified {@code block-asns} list. Configs from older versions kept
+     * the list in {@code reputation.block-asns} and/or {@code datacenter.block-asns};
+     * both are merged so nothing is lost on upgrade.
+     */
+    private static java.util.List<Integer> readBlockAsns(FileConfiguration config) {
+        if (config.contains("block-asns")) {
+            return java.util.List.copyOf(config.getIntegerList("block-asns"));
+        }
+        LinkedHashSet<Integer> merged = new LinkedHashSet<>();
+        if (config.contains("reputation.block-asns")) {
+            merged.addAll(config.getIntegerList("reputation.block-asns"));
+        } else {
+            merged.addAll(DEFAULT_BLOCK_ASNS);
+        }
+        if (config.contains("datacenter.block-asns")) {
+            merged.addAll(config.getIntegerList("datacenter.block-asns"));
+        }
+        if (config.contains("builtin.block-asns")) {
+            merged.addAll(config.getIntegerList("builtin.block-asns"));
+        }
+        return java.util.List.copyOf(merged);
     }
 
     public long auditRetentionMillis() {

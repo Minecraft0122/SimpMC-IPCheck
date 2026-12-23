@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,19 +85,26 @@ class BundledDataTest {
     void loadsTheBundledCountryLists() throws Exception {
         Path dir = DATA.resolveSibling("country");
         Map<String, List<String>> ranges = new LinkedHashMap<>();
-        for (String line : Files.readAllLines(dir.resolve("index.txt"), UTF_8)) {
-            String code = line.replace("\uFEFF", "").trim();
-            if (code.isEmpty() || code.startsWith("#")) {
-                continue;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.util.zip.GZIPInputStream(Files.newInputStream(dir.resolve("all.txt.gz"))), UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int split = line.lastIndexOf(' ');
+                if (split <= 0) {
+                    continue;
+                }
+                ranges.computeIfAbsent(line.substring(split + 1).trim(), key -> new ArrayList<>())
+                        .add(line.substring(0, split).trim());
             }
-            ranges.put(code, Files.readAllLines(dir.resolve(code + ".txt"), UTF_8));
         }
         CountryDatabase database = CountryDatabase.from(ranges);
 
-        assertTrue(database.countries().containsAll(List.of("CN", "HK", "MO", "TW")));
+        assertTrue(database.countries().size() >= 200, "expected a full country list, got "
+                + database.countries().size());
+        assertTrue(database.countries().containsAll(List.of("CN", "HK", "MO", "TW", "US", "JP", "DE")));
         String firstCnRange = ranges.get("CN").get(0);
         String firstCnIp = firstCnRange.substring(0, firstCnRange.indexOf('/'));
         assertEquals(Optional.of("CN"), database.countryOf(IpUtil.parse(firstCnIp)));
-        assertTrue(database.countryOf(IpUtil.parse("8.8.8.8")).isEmpty());
+        assertEquals(Optional.of("US"), database.countryOf(IpUtil.parse("8.8.8.8")));
     }
 }
