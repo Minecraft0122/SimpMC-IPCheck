@@ -1,7 +1,7 @@
 name: SimpMC-IPCheck
 version: '${project.version}'
 main: cn.simpmc.ipcheck.IpCheckPlugin
-description: 基于 AuthMe 历史 IP 的规则、机房与代理校验（Paper 26.1.2+）。
+description: 历史 IP 的规则、机房与代理校验。
 api-version: '26.1'
 authors: [SimpMC]
 prefix: SimpMC IPCheck

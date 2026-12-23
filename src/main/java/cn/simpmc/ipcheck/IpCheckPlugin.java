@@ -522,6 +522,10 @@ public final class IpCheckPlugin extends JavaPlugin {
             result.completeExceptionally(new IllegalStateException("plugin is shutting down"));
             return Optional.of(result);
         }
+        scanDone.set(0);
+        scanTotal.set(0);
+        scanHits.set(0);
+        scanStartedAt = System.currentTimeMillis();
         executor.execute(() -> {
             try {
                 result.complete(scanAuthMe());

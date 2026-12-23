@@ -207,8 +207,11 @@ public final class IpCheckCommand implements TabExecutor {
             return;
         }
         msg(sender, "scan-started", Map.of());
-        BukkitTask[] ticker = new BukkitTask[1];
-        ticker[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        // Progress interval scales with the account count so big scans do not flood the console.
+        java.util.concurrent.atomic.AtomicReference<BukkitTask> ticker =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Runnable[] schedule = new Runnable[1];
+        schedule[0] = () -> ticker.set(Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (started.get().isDone()) {
                 return;
             }
@@ -220,10 +223,13 @@ public final class IpCheckCommand implements TabExecutor {
             if (!(sender instanceof org.bukkit.command.ConsoleCommandSender)) {
                 Chat.send(plugin, sender, "§7" + plain);
             }
-        }, 100L, 100L);
+            schedule[0].run();
+        }, scanProgressTicks(plugin.scanTotal())));
+        schedule[0].run();
         started.get().whenComplete((result, error) -> {
-            if (ticker[0] != null) {
-                ticker[0].cancel();
+            BukkitTask task = ticker.get();
+            if (task != null) {
+                task.cancel();
             }
             if (error != null) {
                 plugin.getLogger().log(Level.WARNING, "AuthMe 扫描失败", error);
@@ -237,6 +243,20 @@ public final class IpCheckCommand implements TabExecutor {
                     "seconds", String.format(Locale.ROOT, "%.1f", result.millis() / 1000.0)));
             plugin.audit(sender, "扫描AuthMe", "-", "findings=" + result.findings());
         });
+    }
+
+    /**
+     * Progress report interval in ticks, by total account count:
+     * under 2000 → 10s, under 5000 → 15s, the rest (including 10000+) → 30s.
+     */
+    public static long scanProgressTicks(int accounts) {
+        if (accounts < 2000) {
+            return 200L;
+        }
+        if (accounts < 5000) {
+            return 300L;
+        }
+        return 600L;
     }
 
     private void handleFindings(CommandSender sender, String[] args) {
