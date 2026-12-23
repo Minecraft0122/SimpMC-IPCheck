@@ -1282,24 +1282,13 @@ public final class IpCheckPlugin extends JavaPlugin {
                     String name = DisplayNames.of(outcome.provider());
                     if (!outcome.success()) {
                         getLogger().warning("渠道自检 8.8.8.8 → " + name + " 失败：" + outcome.error());
-                        continue;
                     }
-                    ReputationResult result = outcome.result();
-                    getLogger().info("渠道自检 8.8.8.8 → " + name + " 成功：Proxy="
-                            + yesNo(result.proxy()) + " VPN=" + yesNo(result.vpn())
-                            + " Hosting=" + yesNo(result.hosting()) + " TOR=" + yesNo(result.tor())
-                            + " ASN=" + (result.asn() == null ? "-" : result.asn())
-                            + " 属地=" + (result.countryCode() == null || result.countryCode().isBlank()
-                                    ? "-" : result.countryCode()));
+                    // Success stays silent: only a broken channel is worth a console line.
                 }
             } catch (RuntimeException exception) {
                 getLogger().log(Level.WARNING, "渠道自检失败", exception);
             }
         });
-    }
-
-    private static String yesNo(boolean value) {
-        return value ? "是" : "否";
     }
 
     private void scheduleMaintenance() {
