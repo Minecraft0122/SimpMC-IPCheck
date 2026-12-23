@@ -41,6 +41,8 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
     private final ExecutorService executor;
     /** Last request per provider, so one channel's pacing never blocks another's. */
     private final Map<String, AtomicLong> lastRequestAt = new ConcurrentHashMap<>();
+    /** Providers already warned about a 429; the warning is printed only once per session. */
+    private final java.util.Set<String> rateLimitWarned = ConcurrentHashMap.newKeySet();
     private final Map<String, Map<String, Cached>> memory = new ConcurrentHashMap<>();
     private volatile Config config = new Config(List.of(), ReputationPolicy.none(), 0L, 0L, true);
 
@@ -68,6 +70,16 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
 
     public ReputationPolicy policy() {
         return config.policy();
+    }
+
+    /** Number of distinct addresses currently held in memory. */
+    public int cachedIps() {
+        return memory.size();
+    }
+
+    /** Total provider verdicts currently held in memory. */
+    public int cachedEntries() {
+        return memory.values().stream().mapToInt(Map::size).sum();
     }
 
     /**
@@ -269,7 +281,9 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
                         continue;
                     }
                 } else if (status == 429) {
-                    logger.warning(provider.name() + " 触发限流，继续使用缓存结果。");
+                    if (rateLimitWarned.add(provider.name())) {
+                        logger.warning(provider.name() + " 触发限流（HTTP 429），后续不再重复提示；继续使用缓存结果。");
+                    }
                 } else if (status == 401 || status == 403) {
                     logger.warning(provider.name() + " 拒绝了 API 密钥（HTTP " + status
                             + "），请检查对应配置项。");

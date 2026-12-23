@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.3.2.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.3.3.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -46,6 +46,7 @@
 | `/ipcheck audit [页码]` | 查看查询审计 | `ipcheck.audit` |
 | `/ipcheck geo <IP>` | 归属地查询（需开启 `geo.enabled`） | `ipcheck.geo` |
 | `/ipcheck reload` | 重载配置、消息、名单与数据快照 | `ipcheck.admin.reload` |
+| `/ipcheck status` | 查看内置库 / 属地库 / 代理缓存的大小与 scan 状态 | `ipcheck.admin` |
 
 其他权限：`ipcheck.notify`（接收同 IP 提醒）、`ipcheck.bypass`（登录时跳过检查）、`ipcheck.*`（全部）。
 
@@ -59,6 +60,7 @@
 - 旧版的 `datacenter.*` 与 `reputation.block-asns` 仍可读，升级时会自动把 `datacenter` 改名为 `builtin`
 - `reputation.*`：六个检测渠道的密钥与开关；`min-confirmations` 控制几渠一致才拦截，`stop-on-block` 命中即停以省额度
 - `reputation.check-on-join` / `kick-on-join`：进服后异步复核，命中是否踢人（覆盖代理特征与 API 归属地）
+- 渠道触发 HTTP 429 限流时只在会话内警告一次，之后静默继续使用缓存
 - 玩家白名单在独立的 `whitelist.yml`
 
 所有配置项、消息文本均为中文注释，升级时新配置项会自动追加到文件末尾。
@@ -80,7 +82,7 @@ powershell -File tools\build.ps1
 powershell -File tools\build.ps1 -SkipData -Offline
 ```
 
-产物：`target/SimpMC-IPCheck-1.3.2.jar`
+产物：`target/SimpMC-IPCheck-1.3.3.jar`
 
 ## 许可
 
@@ -88,7 +90,7 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本：**1.3.2**
+当前版本：**1.3.3**
 
 本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
 

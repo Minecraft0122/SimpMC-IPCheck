@@ -132,6 +132,8 @@ public final class IpCheckPlugin extends JavaPlugin {
     private final java.util.concurrent.atomic.AtomicInteger scanHits =
             new java.util.concurrent.atomic.AtomicInteger();
     private volatile long scanStartedAt;
+    private volatile ScanResult lastScanResult;
+    private volatile long lastScanFinishedAt;
     /** Channel names already validated with 8.8.8.8; only new ones are probed. */
     private volatile java.util.Set<String> selfTestedProviders = java.util.Set.of();
 
@@ -528,7 +530,10 @@ public final class IpCheckPlugin extends JavaPlugin {
         scanStartedAt = System.currentTimeMillis();
         executor.execute(() -> {
             try {
-                result.complete(scanAuthMe());
+                ScanResult scan = scanAuthMe();
+                lastScanResult = scan;
+                lastScanFinishedAt = System.currentTimeMillis();
+                result.complete(scan);
             } catch (Throwable throwable) {
                 result.completeExceptionally(throwable);
             } finally {
@@ -625,6 +630,22 @@ public final class IpCheckPlugin extends JavaPlugin {
 
     public long scanStartedAt() {
         return scanStartedAt;
+    }
+
+    public boolean isScanRunning() {
+        return scanRunning.get();
+    }
+
+    public ScanResult lastScanResult() {
+        return lastScanResult;
+    }
+
+    public long lastScanFinishedAt() {
+        return lastScanFinishedAt;
+    }
+
+    public ReputationStore reputationStore() {
+        return reputationStore;
     }
 
     /** Local checks first, then the reputation APIs when nothing local matched. */

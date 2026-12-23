@@ -24,6 +24,7 @@ help-whitelist: '&e/ipcheck whitelist <add|remove|list> [玩家] &7- 玩家白�
 help-audit: '&e/ipcheck audit [页码] &7- 查看审计'
 help-geo: '&e/ipcheck geo <IP> &7- 查询归属地'
 help-reload: '&e/ipcheck reload &7- 重载配置'
+help-status: '&e/ipcheck status &7- 查看缓存库与扫描状态'
 
 info-header: '&8=== &b%player% &8==='
 info-uuid: '&7UUID: &f%uuid%'
@@ -129,4 +130,12 @@ login-denied-country: "&c仅允许以下地区登录：&f%allowed%\n&7IP：&f%ip
 login-denied-history-country: "&c你注册时的 IP 属地不在允许范围：&f%country%\n&7注册 IP：&f%ip%\n%contact%"
 alert-join: '&e[提醒] &f%player% &7IP &f%ip% &7与 &f%count% 个账号相同：%accounts%'
 reload-done: '&a已重载。'
+
+status-header: '&8=== &bIPCheck 状态 &8==='
+status-builtin: '&7内置库: &f%providers% &7个数据源，&f%ranges% &7条网段'
+status-country: '&7属地库: &f%countries% &7个地区，&f%ranges% &7条网段'
+status-reputation: '&7代理缓存: &f%ips% &7个 IP，&f%entries% &7条结果（库中 &f%stored%&7），TTL %ttl% 秒'
+status-scan-running: '&7扫描: &e进行中 &f%done%/%total%&7，命中 &f%hits%&7，已用时 %elapsed% 秒'
+status-scan-last: '&7上次扫描: &f%accounts% &7个账号，命中 &f%findings% &7条，用时 %seconds% 秒（%time%）'
+status-scan-never: '&7扫描: 尚未扫描过'
 

@@ -55,6 +55,8 @@ public final class IpCheckCommand implements TabExecutor {
     private static final List<String> SUBCOMMANDS = List.of(
             "help", "alts", "ip", "check", "rules", "block", "unblock", "allow", "unallow", "audit",
             "geo", "scan", "findings", "attempts", "whitelist", "bypass", "白名单", "reload");
+    private static final List<String> SUBCOMMANDS_WITH_STATUS = java.util.stream.Stream.concat(
+            SUBCOMMANDS.stream(), java.util.stream.Stream.of("status", "状态")).toList();
 
     private final IpCheckPlugin plugin;
 
@@ -106,6 +108,7 @@ public final class IpCheckCommand implements TabExecutor {
             case "audit", "审计" -> require(sender, "ipcheck.audit", () -> handleAudit(sender, args));
             case "geo", "归属地" -> require(sender, "ipcheck.geo", () -> handleGeo(sender, args));
             case "reload", "重载" -> require(sender, "ipcheck.admin.reload", () -> handleReload(sender));
+            case "status", "状态" -> require(sender, "ipcheck.admin", () -> handleStatus(sender));
             default -> require(sender, "ipcheck.query", () -> handlePlayer(sender, args[0]));
         }
     }
@@ -742,6 +745,47 @@ public final class IpCheckCommand implements TabExecutor {
         });
     }
 
+    /** Shows the local caches (range tables, proxy verdicts) and the scan status. */
+    private void handleStatus(CommandSender sender) {
+        async(sender, () -> {
+            List<String> lines = new ArrayList<>();
+            lines.add(messages().get("status-header"));
+            DatacenterDatabase database = plugin.datacenterDatabase();
+            lines.add(messages().format("status-builtin", Map.of(
+                    "providers", String.valueOf(database == null ? 0 : database.providers().size()),
+                    "ranges", String.valueOf(database == null ? 0 : database.rangeCount()))));
+            CountryDatabase countries = plugin.countryDatabase();
+            lines.add(messages().format("status-country", Map.of(
+                    "countries", String.valueOf(countries == null ? 0 : countries.countries().size()),
+                    "ranges", String.valueOf(countries == null ? 0 : countries.rangeCount()))));
+            ReputationService reputation = plugin.reputationService();
+            int stored = plugin.reputationStore() == null ? 0 : plugin.reputationStore().count().join();
+            lines.add(messages().format("status-reputation", Map.of(
+                    "ips", String.valueOf(reputation == null ? 0 : reputation.cachedIps()),
+                    "entries", String.valueOf(reputation == null ? 0 : reputation.cachedEntries()),
+                    "stored", String.valueOf(stored),
+                    "ttl", String.valueOf(reputation == null ? 0 : reputation.config().cacheSeconds()))));
+            if (plugin.isScanRunning()) {
+                lines.add(messages().format("status-scan-running", Map.of(
+                        "done", String.valueOf(plugin.scanDone()),
+                        "total", String.valueOf(plugin.scanTotal()),
+                        "hits", String.valueOf(plugin.scanHits()),
+                        "elapsed", String.valueOf(
+                                Math.max(0L, (System.currentTimeMillis() - plugin.scanStartedAt()) / 1000L)))));
+            } else if (plugin.lastScanResult() != null) {
+                lines.add(messages().format("status-scan-last", Map.of(
+                        "accounts", String.valueOf(plugin.lastScanResult().accounts()),
+                        "findings", String.valueOf(plugin.lastScanResult().findings()),
+                        "seconds", String.format(Locale.ROOT, "%.1f",
+                                plugin.lastScanResult().millis() / 1000.0),
+                        "time", time(plugin.lastScanFinishedAt()))));
+            } else {
+                lines.add(messages().get("status-scan-never"));
+            }
+            Chat.sendLines(plugin, sender, lines);
+        });
+    }
+
     private void sendHelp(CommandSender sender) {
         Messages bundle = plugin.messages();
         if (bundle == null) {
@@ -751,7 +795,7 @@ public final class IpCheckCommand implements TabExecutor {
         for (String key : List.of("help-header", "help-query", "help-alts", "help-ip", "help-check",
                 "help-scan", "help-findings", "help-attempts", "help-whitelist", "help-rules",
                 "help-block", "help-unblock", "help-allow", "help-unallow", "help-audit",
-                "help-geo", "help-reload")) {
+                "help-geo", "help-reload", "help-status")) {
             lines.add(bundle.get(key));
         }
         Chat.sendLines(plugin, sender, lines);
@@ -896,7 +940,7 @@ public final class IpCheckCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> candidates = new ArrayList<>(SUBCOMMANDS);
+            List<String> candidates = new ArrayList<>(SUBCOMMANDS_WITH_STATUS);
             candidates.addAll(onlineNames());
             return filter(candidates, args[0]);
         }

@@ -96,4 +96,15 @@ public final class ReputationStore {
             }
         });
     }
+
+    /** Number of cached provider verdict rows. */
+    public CompletableFuture<Integer> count() {
+        return database.supply(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT COUNT(*) FROM reputation_flags");
+                 ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getInt(1) : 0;
+            }
+        });
+    }
 }
