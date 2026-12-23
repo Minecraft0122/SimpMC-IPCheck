@@ -176,8 +176,11 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
      * back. Fresh verdicts are written to the cache so later joins benefit.
      */
     public ReputationProbe probeAll(String ip) {
-        Config current = config;
-        List<ReputationProvider> providers = current.providers();
+        return probe(ip, config.providers());
+    }
+
+    /** Like {@link #probeAll} but only for the given subset of channels. */
+    public ReputationProbe probe(String ip, List<ReputationProvider> providers) {
         ReputationProbe probe = new ReputationProbe(
                 providers.stream().map(ReputationProvider::name).toList());
         if (providers.isEmpty()) {

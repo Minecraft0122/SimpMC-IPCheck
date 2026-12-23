@@ -132,6 +132,8 @@ public final class IpCheckPlugin extends JavaPlugin {
     private final java.util.concurrent.atomic.AtomicInteger scanHits =
             new java.util.concurrent.atomic.AtomicInteger();
     private volatile long scanStartedAt;
+    /** Channel names already validated with 8.8.8.8; only new ones are probed. */
+    private volatile java.util.Set<String> selfTestedProviders = java.util.Set.of();
 
     @Override
     public void onEnable() {
@@ -1245,7 +1247,16 @@ public final class IpCheckPlugin extends JavaPlugin {
         if (!providers.isEmpty()) {
             getLogger().info("代理检测源：" + providers.stream().map(ReputationProvider::name)
                     .collect(Collectors.joining("、")));
-            runReputationSelfTest();
+            List<ReputationProvider> newlyAdded = providers.stream()
+                    .filter(provider -> !selfTestedProviders.contains(provider.name()))
+                    .toList();
+            selfTestedProviders = java.util.Set.copyOf(providers.stream()
+                    .map(ReputationProvider::name).toList());
+            if (!newlyAdded.isEmpty()) {
+                runReputationSelfTest(newlyAdded);
+            }
+        } else {
+            selfTestedProviders = java.util.Set.of();
         }
         List<Integer> remoteOnly = AsnCatalog.withoutLocalRanges(current.blockAsns());
         if (!remoteOnly.isEmpty() && providers.isEmpty()) {
@@ -1258,14 +1269,15 @@ public final class IpCheckPlugin extends JavaPlugin {
      * enabled provider and logs whether the answer looks usable. Runs off the
      * main thread; the result is for the console, players are never affected.
      */
-    private void runReputationSelfTest() {
+    private void runReputationSelfTest(List<ReputationProvider> newlyAdded) {
         ReputationService service = reputationService;
         if (service == null) {
             return;
         }
         submitAsync(() -> {
             try {
-                List<ReputationProbe.Outcome> outcomes = service.probeAll("8.8.8.8").result().join();
+                List<ReputationProbe.Outcome> outcomes = service.probe("8.8.8.8", newlyAdded)
+                        .result().join();
                 for (ReputationProbe.Outcome outcome : outcomes) {
                     String name = DisplayNames.of(outcome.provider());
                     if (!outcome.success()) {
