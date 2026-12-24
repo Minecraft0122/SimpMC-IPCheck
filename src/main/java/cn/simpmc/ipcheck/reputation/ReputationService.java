@@ -184,6 +184,30 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
     }
 
     /**
+     * Whether every enabled provider already has a fresh cached verdict for this
+     * address. Registration uses it to refuse a player until the check finished.
+     * Always true when no provider is enabled (local checks alone are complete).
+     */
+    public boolean hasCompleteCache(String ip) {
+        Config current = config;
+        if (current.providers().isEmpty() || current.cacheSeconds() <= 0L) {
+            return true;
+        }
+        Map<String, Cached> perIp = memory.get(ip);
+        if (perIp == null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        for (ReputationProvider provider : current.providers()) {
+            Cached cached = perIp.get(provider.name());
+            if (cached == null || !fresh(cached.fetchedAt(), current, now)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Queries every configured provider in parallel. The local cache is ignored,
      * nothing short-circuits, and every answer (including failures) is reported
      * back. Fresh verdicts are written to the cache so later joins benefit.

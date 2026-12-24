@@ -150,3 +150,4 @@ purge-preview: '&e共 &f%count% &e个账号符合条件（%category%），加 co
 purge-line: '&8- &f%player% &7%ip% &7%detail%'
 purge-done: '&a已注销 &f%done% &a个账号，失败 &f%failed% &a个。'
 register-denied: "&c该 IP 不能注册新账号。\n&7原因：&f%reason%\n%contact%"
+register-pending: '&cIP 检测尚未完成，请稍后再试。'

@@ -10,6 +10,7 @@ import org.bukkit.event.Listener;
 
 import cn.simpmc.ipcheck.IpCheckPlugin;
 import cn.simpmc.ipcheck.config.IpCheckConfig;
+import cn.simpmc.ipcheck.reputation.ReputationService;
 import cn.simpmc.ipcheck.rules.LoginCheck;
 import cn.simpmc.ipcheck.scan.ScanMatcher;
 import cn.simpmc.ipcheck.util.Chat;
@@ -47,6 +48,19 @@ public final class RegisterListener implements Listener {
         LoginCheck.Decision decision = LoginCheck.evaluate(guards, address, Optional.empty(), false,
                 System.currentTimeMillis());
         if (decision.allowed()) {
+            // Not yet verified: every enabled provider must have a fresh verdict.
+            String normalized = IpUtil.normalize(address);
+            ReputationService reputation = plugin.reputationService();
+            if (reputation != null && config.reputation().enabled()
+                    && !reputation.config().providers().isEmpty()
+                    && !reputation.hasCompleteCache(normalized)) {
+                event.setCanRegister(false);
+                reputation.warm(normalized);
+                Chat.send(plugin, player, plugin.messages().get("register-pending"));
+                plugin.getLogger().info("已暂缓注册 " + player.getName() + "（" + normalized
+                        + "）：IP 检测尚未完成");
+                return;
+            }
             return;
         }
         event.setCanRegister(false);
