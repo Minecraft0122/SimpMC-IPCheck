@@ -8,7 +8,7 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                             boolean blacklistEnabled, boolean whitelistEnabled, Builtin builtin,
                             java.util.List<Integer> blockAsns,
                             Reputation reputation, Country country, Audit audit, Geo geo,
-                            String consoleName) {
+                            Registration registration, String consoleName) {
 
     public static final String DEFAULT_ENDPOINT =
             "http://ip-api.com/json/%ip%?fields=status,country,regionName,city,isp,as,proxy,hosting,query";
@@ -17,6 +17,10 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
     }
 
     public record Audit(boolean enabled, int retentionDays, boolean recordAttempts) {
+    }
+
+    /** Blocks non-compliant IPs from registering a new AuthMe account. */
+    public record Registration(boolean blockNoncompliant) {
     }
 
     /**
@@ -149,6 +153,8 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 Math.max(0L, config.getLong("geo.request-interval-ms", 1200L)));
 
         String consoleName = config.getString("console-name", "Console");
+        Registration registration = new Registration(
+                config.getBoolean("registration.block-noncompliant", true));
         return new IpCheckConfig(
                 databaseFile == null || databaseFile.isBlank() ? "ipcheck.db" : databaseFile,
                 checkRegistrationIp,
@@ -161,6 +167,7 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 country,
                 audit,
                 geo,
+                registration,
                 consoleName == null || consoleName.isBlank() ? "Console" : consoleName);
     }
 

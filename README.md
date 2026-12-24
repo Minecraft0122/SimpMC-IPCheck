@@ -54,6 +54,7 @@
 ## 配置要点
 
 - `rules.check-registration-ip`：是否用 AuthMe 注册 IP 做历史校验（默认开）
+- `registration.block-noncompliant`：阻止不合规 IP 注册新账号（默认开；复用登录检查：规则、内置库、缓存代理、属地；不影响已注册账号）
 - `country.enabled` / `country.allowed`：国家限制，默认只允许 `CN`
 - `builtin.block-providers`：内置离线查询库中默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
 - `builtin.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像

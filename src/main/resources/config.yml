@@ -1,6 +1,6 @@
 # SimpMC-IPCheck 主配置
 # 配置版本：默认配置有改动时递增，插件启动时会自动迁移旧文件
-config-version: 2
+config-version: 3
 
 storage:
   # SQLite 数据库文件，位于插件数据目录
@@ -16,8 +16,12 @@ rules:
   # 首次登录的 IP 不合规时，即使当前 IP 正常也会被拦截
   check-registration-ip: true
 
+# 注册限制：不合规的 IP 不允许注册新账号（只影响新注册，已注册账号不受影响）
+registration:
+  block-noncompliant: true
+
 # 国家/地区检查：只允许来自指定国家/地区的 IP 登录。
-# 数据来自 APNIC 官方分配表（内置 CN、HK、MO、TW），离线判定，不产生请求。
+# 数据来自五大 RIR 的官方分配表（内置 200+ 国家/地区），离线判定，不产生请求。
 # 不在内置表中的地址视为「未知」，会被拦截。
 country:
   enabled: true

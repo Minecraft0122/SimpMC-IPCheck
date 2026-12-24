@@ -175,6 +175,7 @@ public final class IpCheckPlugin extends JavaPlugin {
             policy = RulePolicy.from(ruleStore.list().join(), config.whitelistEnabled(), config.blacklistEnabled());
 
             getServer().getPluginManager().registerEvents(new LoginListener(this), this);
+            getServer().getPluginManager().registerEvents(new cn.simpmc.ipcheck.listener.RegisterListener(this), this);
             PluginCommand command = Objects.requireNonNull(getCommand("ipcheck"), "ipcheck command");
             IpCheckCommand executor = new IpCheckCommand(this);
             command.setExecutor(executor);

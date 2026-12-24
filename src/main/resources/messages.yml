@@ -1,5 +1,5 @@
 # 文案版本：默认文案有改动时递增；插件启动发现旧版本会自动覆盖为新默认文案（旧文件备份为 messages.yml.bak）
-messages-version: 2
+messages-version: 3
 prefix: '&8[&bIP&8] &r'
 no-permission: '&c无权限。'
 player-not-found: '&c未找到玩家 &e%player%&c。'
@@ -149,3 +149,4 @@ purge-category-all: '注册 IP 任意违规'
 purge-preview: '&e共 &f%count% &e个账号符合条件（%category%），加 confirm 执行注销。'
 purge-line: '&8- &f%player% &7%ip% &7%detail%'
 purge-done: '&a已注销 &f%done% &a个账号，失败 &f%failed% &a个。'
+register-denied: "&c该 IP 不能注册新账号。\n&7原因：&f%reason%\n%contact%"
