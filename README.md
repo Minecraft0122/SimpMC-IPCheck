@@ -12,7 +12,7 @@
 - **代理检测 API（可选）**：IPHub、ProxyRadar、proxycheck.io、isproxyip、ipinfo（含 Lite 套餐）、Cloudflare Radar(ASN)，支持多渠交叉校验
 - **进服复核**：玩家进服后异步再问一次代理 API，命中违规直接踢出，全程不阻塞主线程；命中缓存时不消耗额度
 - **指令并发查询**：`/ipcheck check` 一次性并发请求全部渠道、不读缓存、不提前中止，每 5 秒报告进度，完成后输出每个渠道的原始结果（含失败原因）
-- **扫描进度分级**：`/ipcheck scan` 按账号总数决定输出间隔：<2000 → 10 秒，<5000 → 15 秒，其余 → 30 秒
+- **扫描进度分级**：`/ipcheck scan` 按账号总数决定输出间隔：<1k → 10 秒，<5k → 30 秒，<1w → 60 秒，<1.5w → 90 秒，<2w → 120 秒，<5w → 300 秒（≥5w 沿用 300 秒）
 - **IP 黑白名单**：支持 CIDR、临时 / 永久、理由与操作人
 - **玩家白名单**：`whitelist.yml` 独立维护，也可用命令增删，被放行的请求仍会记录并标记
 - **审计与记录**：查询审计、进服拦截记录、AuthMe 全库扫描结果
@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.3.3.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.3.4.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -47,6 +47,7 @@
 | `/ipcheck geo <IP>` | 归属地查询（需开启 `geo.enabled`） | `ipcheck.geo` |
 | `/ipcheck reload` | 重载配置、消息、名单与数据快照 | `ipcheck.admin.reload` |
 | `/ipcheck status` | 查看内置库 / 属地库 / 代理缓存的大小与 scan 状态 | `ipcheck.admin` |
+| `/ipcheck purge [confirm]` | 注销「注册 IP 属于机房/IDC」的账号（基于最近一次 scan，默认只预览，confirm 才执行） | `ipcheck.admin` |
 
 其他权限：`ipcheck.notify`（接收同 IP 提醒）、`ipcheck.bypass`（登录时跳过检查）、`ipcheck.*`（全部）。
 
@@ -60,7 +61,7 @@
 - 旧版的 `datacenter.*` 与 `reputation.block-asns` 仍可读，升级时会自动把 `datacenter` 改名为 `builtin`
 - `reputation.*`：六个检测渠道的密钥与开关；`min-confirmations` 控制几渠一致才拦截，`stop-on-block` 命中即停以省额度
 - `reputation.check-on-join` / `kick-on-join`：进服后异步复核，命中是否踢人（覆盖代理特征与 API 归属地）
-- 渠道触发 HTTP 429 限流时只在会话内警告一次，之后静默继续使用缓存
+- 渠道触发 HTTP 429 限流或 401/403 拒绝密钥时，每个渠道在会话内只警告一次，之后静默继续使用缓存
 - 玩家白名单在独立的 `whitelist.yml`
 
 所有配置项、消息文本均为中文注释，升级时新配置项会自动追加到文件末尾。
@@ -82,7 +83,7 @@ powershell -File tools\build.ps1
 powershell -File tools\build.ps1 -SkipData -Offline
 ```
 
-产物：`target/SimpMC-IPCheck-1.3.3.jar`
+产物：`target/SimpMC-IPCheck-1.3.4.jar`
 
 ## 许可
 
@@ -90,7 +91,7 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本：**1.3.3**
+当前版本：**1.3.4**
 
 本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
 

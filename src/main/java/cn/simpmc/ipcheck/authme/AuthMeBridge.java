@@ -137,6 +137,25 @@ public final class AuthMeBridge {
         }
     }
 
+    /**
+     * Removes the AuthMe registration of an account. Only called by the explicit
+     * {@code /ipcheck purge confirm} command.
+     */
+    public boolean unregister(String playerName) {
+        AuthMeApi instance = api;
+        if (instance == null || playerName == null || playerName.isBlank()) {
+            return false;
+        }
+        try {
+            instance.forceUnregister(playerName);
+            registrationIps.remove(playerName.toLowerCase(Locale.ROOT));
+            return true;
+        } catch (RuntimeException exception) {
+            plugin.getLogger().log(Level.WARNING, "AuthMe 注销失败：" + playerName, exception);
+            return false;
+        }
+    }
+
     private static AuthProfile toProfile(AuthMePlayer player) {
         return new AuthProfile(
                 player.getName(),

@@ -54,9 +54,8 @@ public final class IpCheckCommand implements TabExecutor {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
     private static final List<String> SUBCOMMANDS = List.of(
             "help", "alts", "ip", "check", "rules", "block", "unblock", "allow", "unallow", "audit",
-            "geo", "scan", "findings", "attempts", "whitelist", "bypass", "白名单", "reload");
-    private static final List<String> SUBCOMMANDS_WITH_STATUS = java.util.stream.Stream.concat(
-            SUBCOMMANDS.stream(), java.util.stream.Stream.of("status", "状态")).toList();
+            "geo", "scan", "findings", "attempts", "whitelist", "bypass", "白名单", "reload",
+            "status", "状态", "purge", "注销");
 
     private final IpCheckPlugin plugin;
 
@@ -109,6 +108,7 @@ public final class IpCheckCommand implements TabExecutor {
             case "geo", "归属地" -> require(sender, "ipcheck.geo", () -> handleGeo(sender, args));
             case "reload", "重载" -> require(sender, "ipcheck.admin.reload", () -> handleReload(sender));
             case "status", "状态" -> require(sender, "ipcheck.admin", () -> handleStatus(sender));
+            case "purge", "注销" -> require(sender, "ipcheck.admin", () -> handlePurge(sender, args));
             default -> require(sender, "ipcheck.query", () -> handlePlayer(sender, args[0]));
         }
     }
@@ -253,20 +253,33 @@ public final class IpCheckCommand implements TabExecutor {
      * under 2000 → 10s, under 5000 → 15s, the rest (including 10000+) → 30s.
      */
     public static long scanProgressTicks(int accounts) {
-        if (accounts < 2000) {
+        if (accounts < 1000) {
             return 200L;
         }
         if (accounts < 5000) {
-            return 300L;
+            return 600L;
         }
-        return 600L;
+        if (accounts < 10000) {
+            return 1200L;
+        }
+        if (accounts < 15000) {
+            return 1800L;
+        }
+        if (accounts < 20000) {
+            return 2400L;
+        }
+        return 6000L;
     }
 
     private void handleFindings(CommandSender sender, String[] args) {
         async(sender, () -> {
             int total = plugin.findingStore().count().join();
             int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
-            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            int page = Math.max(parsePage(args, 1), 1);
+            if (page > pages) {
+                msg(sender, "page-out-of-range", Map.of("pages", String.valueOf(pages)));
+                return;
+            }
             List<FindingStore.Finding> findings = plugin.findingStore()
                     .page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
             msg(sender, "findings-header", Map.of(
@@ -786,6 +799,67 @@ public final class IpCheckCommand implements TabExecutor {
         });
     }
 
+    /**
+     * Deletes AuthMe registrations whose registration IP the last scan flagged as
+     * a datacenter / hosting address. Dry-run by default; "confirm" performs it.
+     */
+    private void handlePurge(CommandSender sender, String[] args) {
+        boolean confirm = args.length > 1
+                && (args[1].equalsIgnoreCase("confirm") || args[1].equals("确认"));
+        async(sender, () -> {
+            List<FindingStore.Finding> findings = plugin.findingStore().page(0, 100_000).join();
+            List<FindingStore.Finding> targets = new ArrayList<>();
+            for (FindingStore.Finding finding : findings) {
+                if ("register".equals(finding.source()) && "DATACENTER".equals(finding.kind())) {
+                    targets.add(finding);
+                }
+            }
+            if (targets.isEmpty()) {
+                msg(sender, "purge-empty", Map.of());
+                return;
+            }
+            if (!confirm) {
+                List<String> lines = new ArrayList<>();
+                int shown = 0;
+                for (FindingStore.Finding finding : targets) {
+                    if (shown >= 20) {
+                        break;
+                    }
+                    shown++;
+                    lines.add(messages().prefixed("purge-line", Map.of(
+                            "player", finding.name(), "ip", finding.ip(), "detail", finding.detail())));
+                }
+                Chat.sendLines(plugin, sender, lines);
+                msg(sender, "purge-preview", Map.of("count", String.valueOf(targets.size())));
+                return;
+            }
+            org.bukkit.scheduler.BukkitRunnable task = new org.bukkit.scheduler.BukkitRunnable() {
+                private int index;
+                private int done;
+                private int failed;
+
+                @Override
+                public void run() {
+                    if (index >= targets.size()) {
+                        cancel();
+                        msg(sender, "purge-done", Map.of(
+                                "done", String.valueOf(done), "failed", String.valueOf(failed)));
+                        plugin.audit(sender, "注销机房注册账号", "-",
+                                "done=" + done + " failed=" + failed);
+                        return;
+                    }
+                    FindingStore.Finding finding = targets.get(index++);
+                    if (plugin.authMe().unregister(finding.name())) {
+                        done++;
+                    } else {
+                        failed++;
+                    }
+                }
+            };
+            task.runTaskTimer(plugin, 0L, 1L);
+        });
+    }
+
     private void sendHelp(CommandSender sender) {
         Messages bundle = plugin.messages();
         if (bundle == null) {
@@ -795,7 +869,7 @@ public final class IpCheckCommand implements TabExecutor {
         for (String key : List.of("help-header", "help-query", "help-alts", "help-ip", "help-check",
                 "help-scan", "help-findings", "help-attempts", "help-whitelist", "help-rules",
                 "help-block", "help-unblock", "help-allow", "help-unallow", "help-audit",
-                "help-geo", "help-reload", "help-status")) {
+                "help-geo", "help-reload", "help-status", "help-purge")) {
             lines.add(bundle.get(key));
         }
         Chat.sendLines(plugin, sender, lines);
@@ -823,7 +897,11 @@ public final class IpCheckCommand implements TabExecutor {
 
     private void sendPage(CommandSender sender, List<String> lines, int page, String command) {
         int pages = Math.max(1, (lines.size() + PAGE_SIZE - 1) / PAGE_SIZE);
-        int current = Math.min(Math.max(page, 1), pages);
+        int current = Math.max(page, 1);
+        if (current > pages) {
+            msg(sender, "page-out-of-range", Map.of("pages", String.valueOf(pages)));
+            return;
+        }
         int from = (current - 1) * PAGE_SIZE;
         int to = Math.min(from + PAGE_SIZE, lines.size());
         if (to > from) {
@@ -940,7 +1018,7 @@ public final class IpCheckCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> candidates = new ArrayList<>(SUBCOMMANDS_WITH_STATUS);
+            List<String> candidates = new ArrayList<>(SUBCOMMANDS);
             candidates.addAll(onlineNames());
             return filter(candidates, args[0]);
         }
