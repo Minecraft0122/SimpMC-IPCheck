@@ -3,10 +3,10 @@
     按规范发版：改版本号 → 构建 → 提交 → 打标签 → 推送 → 创建 GitHub Release。
 
 .DESCRIPTION
-    本项目约定：任何改动插件行为的更新都必须提升版本号（语义化版本）。
+    本项目约定：版本号只在发布时变更（语义化版本）。日常提交不要改 pom 的版本号，
     这个脚本把整套流程串起来，避免忘记改版本或忘记打标签。
 
-    版本号写进 pom.xml，plugin.yml 与 jar 文件名都引用 ${project.version}，
+    发布时才由本脚本改写 pom.xml；plugin.yml 与 jar 文件名都引用 ${project.version}，
     所以只需要改一处。
 
 .PARAMETER Version

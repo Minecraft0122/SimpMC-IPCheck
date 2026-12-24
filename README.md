@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.3.5.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.3.3.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -83,7 +83,7 @@ powershell -File tools\build.ps1
 powershell -File tools\build.ps1 -SkipData -Offline
 ```
 
-产物：`target/SimpMC-IPCheck-1.3.5.jar`
+产物：`target/SimpMC-IPCheck-1.3.3.jar`
 
 ## 许可
 
@@ -91,9 +91,9 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本：**1.3.5**
+当前版本（最新已发布）：**1.3.3**
 
-本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**任何改动插件行为的更新都必须提升版本号**。
+本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**版本号只在发布时变更**——日常的修改提交不要改 `pom.xml` 里的版本号，发布时由发版脚本统一升级。
 
 - 破坏性改动 / 大功能：`2.0.0`、`1.1.0`
 - 新增功能：`1.1.0`
@@ -102,12 +102,12 @@ powershell -File tools\build.ps1 -SkipData -Offline
 版本号只写在 `pom.xml` 一处，`plugin.yml` 与 jar 文件名都引用 `${project.version}`。发版时执行：
 
 ```powershell
-pwsh -File tools\release.ps1 -Version 1.1.0
+pwsh -File tools\release.ps1 -Version 1.4.0
 ```
 
-脚本会依次完成：校验版本号未被占用 → 改写 `pom.xml` → 构建 → 提交 → 打 `v1.1.0` 标签 → 推送 → 创建 GitHub Release 并上传 jar。
+脚本会依次完成：校验版本号未被占用 → 改写 `pom.xml` → 构建 → 提交 → 打 `v1.4.0` 标签 → 推送 → 创建 GitHub Release 并上传 jar。
 
-只改文档、脚本等不影响插件的提交可以不升版本，但**只要动了 `src/main` 就必须升**。
+也就是说：工作期间的提交里 `pom.xml` 一直保持上一个已发布的版本号，直到执行发版脚本那一刻才改变。
 
 ### 配置 / 文案的自动更新
 
