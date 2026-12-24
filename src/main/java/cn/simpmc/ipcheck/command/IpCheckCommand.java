@@ -804,21 +804,41 @@ public final class IpCheckCommand implements TabExecutor {
      * a datacenter / hosting address. Dry-run by default; "confirm" performs it.
      */
     private void handlePurge(CommandSender sender, String[] args) {
-        boolean confirm = args.length > 1
-                && (args[1].equalsIgnoreCase("confirm") || args[1].equals("确认"));
+        String category = "all";
+        boolean confirm = false;
+        for (int i = 1; i < args.length; i++) {
+            String token = args[i].toLowerCase(Locale.ROOT);
+            if (token.equals("confirm") || token.equals("确认")) {
+                confirm = true;
+                continue;
+            }
+            String mapped = purgeCategory(token);
+            if (mapped == null) {
+                msg(sender, "purge-usage", Map.of());
+                return;
+            }
+            category = mapped;
+        }
+        final String selected = category;
+        final boolean run = confirm;
         async(sender, () -> {
             List<FindingStore.Finding> findings = plugin.findingStore().page(0, 100_000).join();
             List<FindingStore.Finding> targets = new ArrayList<>();
             for (FindingStore.Finding finding : findings) {
-                if ("register".equals(finding.source()) && "DATACENTER".equals(finding.kind())) {
-                    targets.add(finding);
+                // Default scope: accounts whose *registration* IP violates the rules.
+                if (!"register".equals(finding.source())) {
+                    continue;
                 }
+                if (!"all".equals(selected) && !selected.equals(finding.kind())) {
+                    continue;
+                }
+                targets.add(finding);
             }
             if (targets.isEmpty()) {
                 msg(sender, "purge-empty", Map.of());
                 return;
             }
-            if (!confirm) {
+            if (!run) {
                 List<String> lines = new ArrayList<>();
                 int shown = 0;
                 for (FindingStore.Finding finding : targets) {
@@ -830,7 +850,9 @@ public final class IpCheckCommand implements TabExecutor {
                             "player", finding.name(), "ip", finding.ip(), "detail", finding.detail())));
                 }
                 Chat.sendLines(plugin, sender, lines);
-                msg(sender, "purge-preview", Map.of("count", String.valueOf(targets.size())));
+                String label = messages().get("purge-category-" + selected.toLowerCase(Locale.ROOT));
+                msg(sender, "purge-preview", Map.of("count", String.valueOf(targets.size()),
+                        "category", label));
                 return;
             }
             org.bukkit.scheduler.BukkitRunnable task = new org.bukkit.scheduler.BukkitRunnable() {
@@ -844,7 +866,7 @@ public final class IpCheckCommand implements TabExecutor {
                         cancel();
                         msg(sender, "purge-done", Map.of(
                                 "done", String.valueOf(done), "failed", String.valueOf(failed)));
-                        plugin.audit(sender, "注销机房注册账号", "-",
+                        plugin.audit(sender, "注销注册IP违规账号", selected,
                                 "done=" + done + " failed=" + failed);
                         return;
                     }
@@ -858,6 +880,17 @@ public final class IpCheckCommand implements TabExecutor {
             };
             task.runTaskTimer(plugin, 0L, 1L);
         });
+    }
+
+    /** Maps a purge category keyword to the finding kind it selects ({@code all} = any). */
+    public static String purgeCategory(String token) {
+        return switch (token) {
+            case "cloud", "datacenter", "idc", "云厂商", "机房" -> "DATACENTER";
+            case "country", "geo", "国家", "属地", "地理位置" -> "COUNTRY";
+            case "reputation", "proxy", "vpn", "tor", "代理" -> "REPUTATION";
+            case "all", "所有", "全部" -> "all";
+            default -> null;
+        };
     }
 
     private void sendHelp(CommandSender sender) {
