@@ -20,7 +20,7 @@
 
 ## 安装
 
-1. 把 `SimpMC-IPCheck-1.3.4.jar` 放进 `plugins/`
+1. 把 `SimpMC-IPCheck-1.3.5.jar` 放进 `plugins/`
 2. 安装并启用 AuthMe（本插件通过 AuthMe API 读取玩家 IP）
 3. 启动服务器，生成 `plugins/SimpMC-IPCheck/` 下的配置文件后按需调整
 
@@ -84,7 +84,7 @@ powershell -File tools\build.ps1
 powershell -File tools\build.ps1 -SkipData -Offline
 ```
 
-产物：`target/SimpMC-IPCheck-1.3.4.jar`
+产物：`target/SimpMC-IPCheck-1.3.5.jar`
 
 ## 许可
 
@@ -92,7 +92,7 @@ powershell -File tools\build.ps1 -SkipData -Offline
 
 ## 版本与发版约定
 
-当前版本（最新已发布）：**1.3.4**
+当前版本（最新已发布）：**1.3.5**
 
 本项目采用语义化版本（`主版本.次版本.修订号`），并约定：**版本号只在发布时变更**——日常的修改提交不要改 `pom.xml` 里的版本号，发布时由发版脚本统一升级。
 
