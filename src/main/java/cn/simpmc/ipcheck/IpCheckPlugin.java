@@ -779,6 +779,8 @@ public final class IpCheckPlugin extends JavaPlugin {
         CompletableFuture<Void> result = new CompletableFuture<>();
         submitAsync(() -> {
             try {
+                // Pick up sections/version this build added since the last start.
+                migrateConfigFile();
                 reloadConfig();
                 IpCheckConfig replacement = IpCheckConfig.from(getConfig());
                 Map<String, String> loaded = messages.loadAndMerge();
