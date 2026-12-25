@@ -23,8 +23,6 @@ import java.util.regex.Pattern;
 public final class ConfigMigrator {
     private static final Pattern TOP_LEVEL = Pattern.compile("^([A-Za-z0-9_-]+):");
     private static final Pattern SECOND_LEVEL = Pattern.compile("^ {2}([A-Za-z0-9_-]+):");
-    private static final String APPENDIX = "\n# ===== 以下为升级新增的配置项，可自行调整 =====\n";
-
     public record Section(String key, List<String> lines, Map<String, List<String>> children) {
     }
 
@@ -34,7 +32,8 @@ public final class ConfigMigrator {
     /** @return true when the file was modified */
     public static boolean migrate(Path file, InputStream bundled) throws IOException {
         List<String> userLines = new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8));
-        List<Section> sections = parse(readAll(bundled));
+        List<String> bundledLines = readAll(bundled);
+        List<Section> sections = parse(bundledLines);
         if (sections.isEmpty()) {
             return false;
         }
@@ -93,14 +92,20 @@ public final class ConfigMigrator {
         }
 
         if (!missingSections.isEmpty()) {
-            StringBuilder appendix = new StringBuilder(APPENDIX);
+            List<String> bundledKeys = sections.stream().map(Section::key).toList();
             for (Section section : missingSections) {
-                for (String line : section.lines()) {
-                    appendix.append(line).append('\n');
+                List<String> block = bundledBlock(bundledLines, section.key());
+                if (block.isEmpty()) {
+                    continue;
                 }
+                // Put the new section where the bundled template has it, i.e. right
+                // after its preceding section (and before that section's trailing
+                // comments), instead of appending it at the end of the file.
+                int insertAt = insertionIndex(userLines, userRanges, bundledKeys, section.key());
+                userLines.addAll(insertAt, block);
+                userRanges = sectionRanges(userLines);
+                changed = true;
             }
-            userLines.addAll(new String(appendix).lines().toList());
-            changed = true;
         }
 
         if (!changed) {
@@ -206,6 +211,77 @@ public final class ConfigMigrator {
             return false;
         }
         return childKeys(lines, range[0], range[1]).contains(child);
+    }
+
+    /** The bundled block for a top-level key, including its directly preceding comments. */
+    private static List<String> bundledBlock(List<String> bundled, String key) {
+        int keyLine = -1;
+        for (int index = 0; index < bundled.size(); index++) {
+            Matcher top = TOP_LEVEL.matcher(bundled.get(index));
+            if (top.find() && top.group(1).equals(key)) {
+                keyLine = index;
+                break;
+            }
+        }
+        if (keyLine < 0) {
+            return List.of();
+        }
+        int head = keyLine;
+        while (head > 0) {
+            String previous = bundled.get(head - 1);
+            if (previous.isBlank() || previous.trim().startsWith("#")) {
+                head--;
+            } else {
+                break;
+            }
+        }
+        int end = keyLine + 1;
+        while (end < bundled.size() && !TOP_LEVEL.matcher(bundled.get(end)).find()) {
+            end++;
+        }
+        while (end > keyLine + 1 && bundled.get(end - 1).isBlank()) {
+            end--;
+        }
+        List<String> block = new ArrayList<>(bundled.subList(head, end));
+        block.add("");
+        return block;
+    }
+
+    /** Where a missing section belongs in the user file, following the bundled order. */
+    private static int insertionIndex(List<String> userLines, Map<String, int[]> ranges,
+                                      List<String> bundledKeys, String key) {
+        int position = bundledKeys.indexOf(key);
+        for (int index = position - 1; index >= 0; index--) {
+            int[] range = ranges.get(bundledKeys.get(index));
+            if (range != null) {
+                int at = range[1];
+                while (at > range[0]) {
+                    String previous = userLines.get(at - 1);
+                    if (previous.isBlank() || previous.trim().startsWith("#")) {
+                        at--;
+                    } else {
+                        break;
+                    }
+                }
+                return at;
+            }
+        }
+        for (int index = position + 1; index < bundledKeys.size(); index++) {
+            int[] range = ranges.get(bundledKeys.get(index));
+            if (range != null) {
+                int at = range[0];
+                while (at > 0) {
+                    String previous = userLines.get(at - 1);
+                    if (previous.isBlank() || previous.trim().startsWith("#")) {
+                        at--;
+                    } else {
+                        break;
+                    }
+                }
+                return at;
+            }
+        }
+        return userLines.size();
     }
 
     private static List<String> readAll(InputStream stream) throws IOException {

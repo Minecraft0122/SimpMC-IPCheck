@@ -19,7 +19,7 @@ class ConfigMigratorTest {
     Path directory;
 
     @Test
-    void appendsOnlyMissingTopLevelSections() throws Exception {
+    void insertsMissingTopLevelSectionsInBundledOrder() throws Exception {
         Path file = directory.resolve("config.yml");
         Files.writeString(file, "storage:\n  database-file: custom.db\n");
 
@@ -28,11 +28,20 @@ class ConfigMigratorTest {
         }
 
         String migrated = Files.readString(file);
-        assertTrue(migrated.startsWith("storage:\n  database-file: custom.db"));
+        assertTrue(migrated.contains("database-file: custom.db"));
         assertTrue(migrated.contains("country:"));
         assertTrue(migrated.contains("reputation:"));
-        assertTrue(migrated.contains("升级新增"));
+        assertFalse(migrated.contains("升级新增"));
         assertTrue(migrated.indexOf("storage:") == migrated.lastIndexOf("storage:"));
+        // New sections sit at their template position instead of at the file end.
+        assertTrue(migrated.indexOf("storage:") < migrated.indexOf("rules:"));
+        assertTrue(migrated.indexOf("rules:") < migrated.indexOf("registration:"));
+        assertTrue(migrated.indexOf("registration:") < migrated.indexOf("country:"));
+        assertTrue(migrated.indexOf("country:") < migrated.indexOf("reputation:"));
+        // The section's own comment block travels with it.
+        assertTrue(migrated.contains("# 注册限制"));
+        assertTrue(migrated.indexOf("# 注册限制") < migrated.indexOf("registration:"));
+        assertTrue(migrated.indexOf("registration:") < migrated.indexOf("# 国家/地区检查"));
 
         try (InputStream bundled = Files.newInputStream(BUNDLED)) {
             assertFalse(ConfigMigrator.migrate(file, bundled));

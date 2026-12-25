@@ -301,7 +301,7 @@ public final class IpCheckCommand implements TabExecutor {
                         "kind", finding.kind(),
                         "detail", finding.detail())));
             }
-            sendPage(sender, lines, page, "/ipcheck findings");
+            sendPageLines(sender, lines, page, pages, "/ipcheck findings");
         });
     }
 
@@ -386,7 +386,11 @@ public final class IpCheckCommand implements TabExecutor {
         async(sender, () -> {
             int total = plugin.loginAttemptStore().count().join();
             int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
-            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            int page = Math.max(parsePage(args, 1), 1);
+            if (page > pages) {
+                msg(sender, "page-out-of-range", Map.of("pages", String.valueOf(pages)));
+                return;
+            }
             List<LoginAttemptStore.Attempt> attempts = plugin.loginAttemptStore()
                     .page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
             msg(sender, "attempts-header", Map.of("total", String.valueOf(total)));
@@ -409,7 +413,7 @@ public final class IpCheckCommand implements TabExecutor {
                         "detail", attempt.detail(),
                         "bypass", attempt.bypassed() ? messages().get("attempts-bypassed") : "")));
             }
-            sendPage(sender, lines, page, "/ipcheck attempts");
+            sendPageLines(sender, lines, page, pages, "/ipcheck attempts");
         });
     }
 
@@ -693,7 +697,11 @@ public final class IpCheckCommand implements TabExecutor {
         async(sender, () -> {
             int total = plugin.auditStore().count().join();
             int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
-            int page = Math.min(Math.max(parsePage(args, 1), 1), pages);
+            int page = Math.max(parsePage(args, 1), 1);
+            if (page > pages) {
+                msg(sender, "page-out-of-range", Map.of("pages", String.valueOf(pages)));
+                return;
+            }
             List<AuditEntry> entries = plugin.auditStore().page((page - 1) * PAGE_SIZE, PAGE_SIZE).join();
             msg(sender, "audit-header", Map.of());
             if (entries.isEmpty()) {
@@ -709,7 +717,7 @@ public final class IpCheckCommand implements TabExecutor {
                         "target", entry.target(),
                         "detail", entry.detail())));
             }
-            sendPage(sender, lines, page, "/ipcheck audit");
+            sendPageLines(sender, lines, page, pages, "/ipcheck audit");
         });
     }
 
@@ -946,6 +954,24 @@ public final class IpCheckCommand implements TabExecutor {
                     "pages", String.valueOf(pages),
                     "command", command,
                     "next", String.valueOf(current + 1))));
+        }
+    }
+
+    /**
+     * Pagination for handlers that already fetched a single database page. The
+     * total page count comes from the caller, not from the lines of this page.
+     */
+    private void sendPageLines(CommandSender sender, List<String> lines, int page, int pages,
+                               String command) {
+        if (!lines.isEmpty()) {
+            Chat.sendLines(plugin, sender, lines);
+        }
+        if (pages > 1 && page < pages) {
+            Chat.send(plugin, sender, messages().prefixed("page-footer", Map.of(
+                    "page", String.valueOf(page),
+                    "pages", String.valueOf(pages),
+                    "command", command,
+                    "next", String.valueOf(page + 1))));
         }
     }
 
