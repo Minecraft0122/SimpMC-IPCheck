@@ -91,4 +91,34 @@ class ConfigMigratorTest {
         // Legacy ASN lists stay in place; the default top-level block-asns is not appended on top.
         assertFalse(migrated.contains("\nblock-asns:"));
     }
+
+    @Test
+    void convertsLegacyEnforcementSwitches() throws Exception {
+        Path file = directory.resolve("legacy-enforcement.yml");
+        Files.writeString(file, "reputation:\n  enabled: true\n  block-proxy: true\n  block-vpn: false\n"
+                + "  block-hosting: false\n  block-tor: true\n  block-public-proxy: false\n\n"
+                + "country:\n  enabled: false\n  allowed:\n    - CN\n");
+        try (InputStream bundled = Files.newInputStream(BUNDLED)) {
+            assertTrue(ConfigMigrator.migrate(file, bundled));
+        }
+        String migrated = Files.readString(file);
+        assertFalse(migrated.contains("block-vpn:"));
+        assertFalse(migrated.contains("block-public-proxy:"));
+        assertFalse(migrated.contains("country:\n  enabled:"));
+        int start = migrated.indexOf("enforcement:");
+        assertTrue(start > 0);
+        String block = migrated.substring(start);
+        String login = block.substring(block.indexOf("login:"), block.indexOf("register:"));
+        assertTrue(login.contains("vpn: false"));
+        assertTrue(login.contains("public-proxy: false"));
+        assertTrue(login.contains("country: false"));
+        assertTrue(login.contains("hosting: false"));
+        String register = block.substring(block.indexOf("register:"));
+        assertTrue(register.contains("vpn: true"));
+        assertTrue(register.contains("country: true"));
+        assertTrue(migrated.indexOf("enforcement:") < migrated.indexOf("country:"));
+        try (InputStream bundled = Files.newInputStream(BUNDLED)) {
+            assertFalse(ConfigMigrator.migrate(file, bundled));
+        }
+    }
 }

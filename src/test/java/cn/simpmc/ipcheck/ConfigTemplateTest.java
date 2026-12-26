@@ -21,11 +21,23 @@ class ConfigTemplateTest {
     @Test
     void configTemplateLoads() {
         YamlConfiguration config = load("config.yml");
-        assertEquals(3, config.getInt("config-version"));
+        assertEquals(4, config.getInt("config-version"));
         assertTrue(config.getBoolean("registration.block-noncompliant"));
         assertEquals("ipcheck.db", config.getString("storage.database-file"));
         assertTrue(config.getBoolean("rules.check-registration-ip"));
-        assertTrue(config.getBoolean("country.enabled"));
+        assertFalse(config.contains("country.enabled"));
+        assertTrue(config.getBoolean("enforcement.login.proxy"));
+        assertTrue(config.getBoolean("enforcement.login.public-proxy"));
+        assertTrue(config.getBoolean("enforcement.login.vpn"));
+        assertFalse(config.getBoolean("enforcement.login.hosting"));
+        assertTrue(config.getBoolean("enforcement.login.tor"));
+        assertTrue(config.getBoolean("enforcement.login.country"));
+        assertTrue(config.getBoolean("enforcement.register.proxy"));
+        assertTrue(config.getBoolean("enforcement.register.public-proxy"));
+        assertTrue(config.getBoolean("enforcement.register.vpn"));
+        assertTrue(config.getBoolean("enforcement.register.hosting"));
+        assertTrue(config.getBoolean("enforcement.register.tor"));
+        assertTrue(config.getBoolean("enforcement.register.country"));
         assertTrue(config.getStringList("country.allowed").contains("CN"));
         assertTrue(config.getBoolean("rules.blacklist-enabled"));
         assertFalse(config.getBoolean("rules.whitelist.enabled"));
@@ -42,8 +54,8 @@ class ConfigTemplateTest {
         assertEquals(43200, config.getInt("reputation.cache-seconds"));
         assertEquals(1, config.getInt("reputation.min-confirmations"));
         assertTrue(config.getBoolean("reputation.stop-on-block"));
-        assertTrue(config.getBoolean("reputation.block-vpn"));
-        assertFalse(config.getBoolean("reputation.block-hosting"));
+        assertFalse(config.contains("reputation.block-vpn"));
+        assertFalse(config.contains("reputation.block-hosting"));
         assertFalse(config.getBoolean("reputation.iphub.enabled"));
         assertEquals("", config.getString("reputation.iphub.api-key"));
         assertEquals("", config.getString("reputation.cloudflare-asn.api-token"));

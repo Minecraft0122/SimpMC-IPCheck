@@ -44,14 +44,18 @@ public final class RegisterListener implements Listener {
             return;
         }
         LoginCheck.LoginGuards guards = new LoginCheck.LoginGuards(plugin.policy(),
-                plugin.datacenterGuard(), plugin.reputationGuard(), plugin.countryGuard());
+                plugin.registrationDatacenterGuard(), plugin.registrationReputationGuard(),
+                plugin.registrationCountryGuard());
         LoginCheck.Decision decision = LoginCheck.evaluate(guards, address, Optional.empty(), false,
                 System.currentTimeMillis());
         if (decision.allowed()) {
             // Not yet verified: every enabled provider must have a fresh verdict.
             String normalized = IpUtil.normalize(address);
             ReputationService reputation = plugin.reputationService();
+            boolean usesApi = plugin.registrationPolicy().active()
+                    || config.enforcement().register().country();
             if (reputation != null && config.reputation().enabled()
+                    && usesApi
                     && !reputation.config().providers().isEmpty()
                     && !reputation.hasCompleteCache(normalized)) {
                 event.setCanRegister(false);

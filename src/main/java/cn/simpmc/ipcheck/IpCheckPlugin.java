@@ -106,8 +106,11 @@ public final class IpCheckPlugin extends JavaPlugin {
     private volatile DatacenterDatabase datacenterDatabase;
     private List<String> bundledProviders = List.of();
     private volatile DatacenterGuard datacenterGuard = DatacenterGuard.none();
+    private volatile DatacenterGuard registerDatacenterGuard = DatacenterGuard.none();
     private volatile CountryDatabase countryDatabase;
     private volatile CountryGuard countryGuard = CountryGuard.none();
+    private volatile CountryGuard registerCountryGuard = CountryGuard.none();
+    private volatile ReputationPolicy registerPolicy = ReputationPolicy.none();
     private BukkitTask datacenterTask;
     private Database database;
     private RuleStore ruleStore;
@@ -155,9 +158,11 @@ public final class IpCheckPlugin extends JavaPlugin {
                 return;
             }
             datacenterDatabase = loadDatacenterDatabase();
-            datacenterGuard = buildDatacenterGuard();
+            datacenterGuard = buildDatacenterGuard(config.enforcement().login().hosting());
+            registerDatacenterGuard = buildDatacenterGuard(config.enforcement().register().hosting());
             countryDatabase = loadCountryDatabase();
-            countryGuard = buildCountryGuard();
+            countryGuard = buildCountryGuard(config.enforcement().login().country());
+            registerCountryGuard = buildCountryGuard(config.enforcement().register().country());
             scheduleDatacenterUpdate();
             getLogger().info("数据快照目录：" + datacenterCacheDirectory().toAbsolutePath()
                     + "（把 index.txt 与 <数据源>.txt 放这里即可离线更新）。");
@@ -344,6 +349,28 @@ public final class IpCheckPlugin extends JavaPlugin {
         return service == null ? ReputationGuard.none() : service;
     }
 
+    /** Guard set used when a player registers a new account (enforcement.register). */
+    public DatacenterGuard registrationDatacenterGuard() {
+        return registerDatacenterGuard;
+    }
+
+    public CountryGuard registrationCountryGuard() {
+        return registerCountryGuard;
+    }
+
+    public ReputationGuard registrationReputationGuard() {
+        ReputationService service = reputationService;
+        ReputationPolicy current = registerPolicy;
+        if (service == null || !current.active()) {
+            return ReputationGuard.none();
+        }
+        return address -> service.denyWith(current, address);
+    }
+
+    public ReputationPolicy registrationPolicy() {
+        return registerPolicy;
+    }
+
     /**
      * Re-checks the address of a player who just joined by asking the configured
      * proxy APIs in the background, then kicks the player when a channel reports a
@@ -428,7 +455,7 @@ public final class IpCheckPlugin extends JavaPlugin {
      * @return the denial when the country resolved from the APIs is not allowed
      */
     private LoginCheck.Decision resolvedCountryDecision(String ip, IpCheckConfig current) {
-        if (!current.country().enabled()) {
+        if (!current.enforcement().login().country()) {
             return null;
         }
         java.net.InetAddress address;
@@ -797,8 +824,10 @@ public final class IpCheckPlugin extends JavaPlugin {
                     countryDatabase = reloadedCountry;
                     whitelist = reloadedWhitelist;
                     bypassList = reloadedWhitelist.toBypassList();
-                    datacenterGuard = buildDatacenterGuard();
-                    countryGuard = buildCountryGuard();
+                    datacenterGuard = buildDatacenterGuard(replacement.enforcement().login().hosting());
+                    registerDatacenterGuard = buildDatacenterGuard(replacement.enforcement().register().hosting());
+                    countryGuard = buildCountryGuard(replacement.enforcement().login().country());
+                    registerCountryGuard = buildCountryGuard(replacement.enforcement().register().country());
                     applyReputationConfig();
                     scheduleDatacenterUpdate();
                     result.complete(null);
@@ -980,7 +1009,8 @@ public final class IpCheckPlugin extends JavaPlugin {
                 DatacenterFiles.write(datacenterCacheDirectory(), ranges, System.currentTimeMillis());
                 Bukkit.getScheduler().runTask(this, () -> {
                     datacenterDatabase = database;
-                    datacenterGuard = buildDatacenterGuard();
+                    datacenterGuard = buildDatacenterGuard(config.enforcement().login().hosting());
+                    registerDatacenterGuard = buildDatacenterGuard(config.enforcement().register().hosting());
                     getLogger().info("数据源已刷新：" + database.rangeCount() + " 条网段 / "
                             + database.providers().size() + " 个数据源（下载成功 " + (total - failed) + "/" + total
                             + "，来源：" + download.source() + "）。");
@@ -1189,7 +1219,7 @@ public final class IpCheckPlugin extends JavaPlugin {
         }
     }
 
-    private DatacenterGuard buildDatacenterGuard() {
+    private DatacenterGuard buildDatacenterGuard(boolean hostingAllowed) {
         IpCheckConfig current = config;
         if (datacenterDatabase == null || current == null) {
             return DatacenterGuard.none();
@@ -1205,7 +1235,8 @@ public final class IpCheckPlugin extends JavaPlugin {
                 getLogger().warning("未知的数据源「" + provider + "」，请检查 datacenter/index.txt。");
             }
         }
-        return new ConfiguredDatacenterGuard(datacenterDatabase, current.builtin().enabled(), providers);
+        return new ConfiguredDatacenterGuard(datacenterDatabase,
+                current.builtin().enabled() && hostingAllowed, providers);
     }
 
     private CountryDatabase loadCountryDatabase() {
@@ -1238,7 +1269,7 @@ public final class IpCheckPlugin extends JavaPlugin {
         return loaded;
     }
 
-    private CountryGuard buildCountryGuard() {
+    private CountryGuard buildCountryGuard(boolean enabled) {
         IpCheckConfig current = config;
         CountryDatabase database = countryDatabase;
         if (current == null || database == null) {
@@ -1257,7 +1288,7 @@ public final class IpCheckPlugin extends JavaPlugin {
         }
         // When APNIC has no record for an address, trust the country reported by a
         // cached proxy API verdict instead of treating it as unknown.
-        return new ConfiguredCountryGuard(database, current.country().enabled(), current.country().allowed(),
+        return new ConfiguredCountryGuard(database, enabled, current.country().allowed(),
                 ip -> {
                     ReputationService service = reputationService;
                     return service == null ? Optional.empty() : service.countryOf(ip);
@@ -1332,9 +1363,16 @@ public final class IpCheckPlugin extends JavaPlugin {
                 }
             }
         }
+        IpCheckConfig.Checks loginChecks = current.enforcement().login();
+        IpCheckConfig.Checks registerChecks = current.enforcement().register();
         ReputationPolicy policy = settings.enabled()
-                ? ReputationPolicy.of(settings.blockProxy(), settings.blockVpn(), settings.blockHosting(),
-                        settings.blockTor(), settings.blockPublicProxy(), current.blockAsns(),
+                ? ReputationPolicy.of(loginChecks.proxy(), loginChecks.vpn(), loginChecks.hosting(),
+                        loginChecks.tor(), loginChecks.publicProxy(), current.blockAsns(),
+                        settings.minConfirmations())
+                : ReputationPolicy.none();
+        registerPolicy = settings.enabled()
+                ? ReputationPolicy.of(registerChecks.proxy(), registerChecks.vpn(), registerChecks.hosting(),
+                        registerChecks.tor(), registerChecks.publicProxy(), current.blockAsns(),
                         settings.minConfirmations())
                 : ReputationPolicy.none();
         service.apply(new ReputationService.Config(List.copyOf(providers), policy, settings.cacheSeconds(),

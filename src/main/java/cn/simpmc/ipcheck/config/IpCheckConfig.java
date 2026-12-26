@@ -8,7 +8,7 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                             boolean blacklistEnabled, boolean whitelistEnabled, Builtin builtin,
                             java.util.List<Integer> blockAsns,
                             Reputation reputation, Country country, Audit audit, Geo geo,
-                            Registration registration, String consoleName) {
+                            Registration registration, Enforcement enforcement, String consoleName) {
 
     public static final String DEFAULT_ENDPOINT =
             "http://ip-api.com/json/%ip%?fields=status,country,regionName,city,isp,as,proxy,hosting,query";
@@ -24,6 +24,19 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
     }
 
     /**
+     * Per-context switches: which kinds of violation block a login and which
+     * block a registration. Hosting covers both the API hosting flag and the
+     * bundled datacenter / IDC range lists.
+     */
+    public record Checks(boolean proxy, boolean publicProxy, boolean vpn, boolean hosting, boolean tor,
+                         boolean country) {
+        public static final Checks ALL = new Checks(true, true, true, true, true, true);
+    }
+
+    public record Enforcement(Checks login, Checks register) {
+    }
+
+    /**
      * The bundled offline range lists: the default query channel that needs no
      * network access. "datacenter" was its old config name, still accepted.
      */
@@ -34,8 +47,6 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
     }
 
     public record Reputation(boolean enabled, long cacheSeconds, long requestIntervalMs,
-                             boolean blockProxy, boolean blockVpn, boolean blockHosting, boolean blockTor,
-                             boolean blockPublicProxy,
                              int minConfirmations, boolean stopOnBlock,
                              boolean checkOnJoin, boolean kickOnJoin,
                              Provider iphub, Provider proxyradar, Provider cloudflareAsn,
@@ -48,8 +59,8 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
         }
     }
 
-    /** Only addresses allocated to these countries may log in. */
-    public record Country(boolean enabled, java.util.List<String> allowed) {
+    /** Countries allowed to log in / register (enabled per context in {@link Enforcement}). */
+    public record Country(java.util.List<String> allowed) {
     }
 
     public static final java.util.List<String> DEFAULT_BLOCK_PROVIDERS = java.util.List.of(
@@ -104,11 +115,6 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 config.getBoolean("reputation.enabled", true),
                 Math.max(0L, config.getLong("reputation.cache-seconds", 43200L)),
                 Math.max(0L, config.getLong("reputation.request-interval-ms", 1000L)),
-                config.getBoolean("reputation.block-proxy", true),
-                config.getBoolean("reputation.block-vpn", true),
-                config.getBoolean("reputation.block-hosting", false),
-                config.getBoolean("reputation.block-tor", true),
-                config.getBoolean("reputation.block-public-proxy", true),
                 Math.max(1, config.getInt("reputation.min-confirmations", 1)),
                 config.getBoolean("reputation.stop-on-block", true),
                 config.getBoolean("reputation.check-on-join", true),
@@ -135,9 +141,8 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
         java.util.List<String> allowedCountries = config.contains("country.allowed")
                 ? config.getStringList("country.allowed")
                 : java.util.List.of("CN");
-        Country country = new Country(
-                config.getBoolean("country.enabled", true),
-                java.util.List.copyOf(allowedCountries));
+        Country country = new Country(java.util.List.copyOf(allowedCountries));
+        Enforcement enforcement = readEnforcement(config);
 
         Audit audit = new Audit(
                 config.getBoolean("audit.enabled", true),
@@ -168,7 +173,40 @@ public record IpCheckConfig(String databaseFile, boolean checkRegistrationIp, Al
                 audit,
                 geo,
                 registration,
+                enforcement,
                 consoleName == null || consoleName.isBlank() ? "Console" : consoleName);
+    }
+
+    /**
+     * Reads the per-context switches. Older configs only had login-wide switches
+     * (reputation.block-* and country.enabled): those become the login values and
+     * registration starts strict (all categories blocked).
+     */
+    private static Enforcement readEnforcement(FileConfiguration config) {
+        if (config.contains("enforcement.login") || config.contains("enforcement.register")) {
+            Checks login = readChecks(config, "enforcement.login",
+                    new Checks(true, true, true, false, true, true));
+            Checks register = readChecks(config, "enforcement.register", Checks.ALL);
+            return new Enforcement(login, register);
+        }
+        Checks login = new Checks(
+                config.getBoolean("reputation.block-proxy", true),
+                config.getBoolean("reputation.block-public-proxy", true),
+                config.getBoolean("reputation.block-vpn", true),
+                config.getBoolean("reputation.block-hosting", false),
+                config.getBoolean("reputation.block-tor", true),
+                config.getBoolean("country.enabled", true));
+        return new Enforcement(login, Checks.ALL);
+    }
+
+    private static Checks readChecks(FileConfiguration config, String path, Checks fallback) {
+        return new Checks(
+                config.getBoolean(path + ".proxy", fallback.proxy()),
+                config.getBoolean(path + ".public-proxy", fallback.publicProxy()),
+                config.getBoolean(path + ".vpn", fallback.vpn()),
+                config.getBoolean(path + ".hosting", fallback.hosting()),
+                config.getBoolean(path + ".tor", fallback.tor()),
+                config.getBoolean(path + ".country", fallback.country()));
     }
 
     /**

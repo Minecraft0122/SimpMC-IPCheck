@@ -54,8 +54,9 @@
 ## 配置要点
 
 - `rules.check-registration-ip`：是否用 AuthMe 注册 IP 做历史校验（默认开）
-- `registration.block-noncompliant`：阻止不合规 IP 注册新账号（默认开；复用登录检查：规则、内置库、缓存代理、属地；不影响已注册账号）。若启用了代理检测渠道而该 IP 的检测尚未完成（不是所有渠道都有缓存结果），也会暂缓注册并提示稍后再试，同时后台补查
-- `country.enabled` / `country.allowed`：国家限制，默认只允许 `CN`
+- `registration.block-noncompliant`：阻止不合规 IP 注册新账号（总开关，默认开；不影响已注册账号）。若启用了代理检测渠道而该 IP 的检测尚未完成（不是所有渠道都有缓存结果），也会暂缓注册并提示稍后再试，同时后台补查
+- `enforcement.login.*` / `enforcement.register.*`：**登录与注册分别控制**的拦截开关，每项可选 `proxy` 代理、`public-proxy` 公开代理、`vpn`、`hosting`（API hosting 标记 + 内置机房/IDC 网段库）、`tor`、`country`（属地不在 `country.allowed` 内）。登录默认：proxy/vpn/tor/public-proxy/country 开、hosting 关；注册默认全部开
+- `country.allowed`：允许的国家/地区代码，默认只允许 `CN`（是否启用看 `enforcement.*.country`）
 - `builtin.block-providers`：内置离线查询库中默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）
 - `builtin.update.*`：每 24 小时从上游刷新网段，失败保留旧快照；国内可把 `base-url` 换成 jsDelivr 镜像
 - `block-asns`（顶层）：所有渠道通用的 ASN 黑名单——既按内置段表映射到数据源，也作用于 API 返回的 ASN
@@ -65,7 +66,7 @@
 - 渠道触发 HTTP 429 限流或 401/403 拒绝密钥时，每个渠道在会话内只警告一次，之后静默继续使用缓存
 - 玩家白名单在独立的 `whitelist.yml`
 
-所有配置项、消息文本均为中文注释，升级时新配置项会自动追加到文件末尾。
+所有配置项、消息文本均为中文注释，升级时会自动把新配置项插入到模板中的对应位置。
 
 ## 数据来源
 

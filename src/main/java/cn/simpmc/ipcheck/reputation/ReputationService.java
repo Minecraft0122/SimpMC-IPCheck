@@ -146,11 +146,19 @@ public final class ReputationService implements ReputationGuard, AutoCloseable {
         if (!current.policy().active()) {
             return Optional.empty();
         }
+        return denyWith(current.policy(), address);
+    }
+
+    /** Evaluates cached verdicts with an explicit policy (registration has its own switches). */
+    public Optional<ReputationVerdict> denyWith(ReputationPolicy policy, InetAddress address) {
+        if (policy == null || !policy.active()) {
+            return Optional.empty();
+        }
         Map<String, Cached> cached = memory.get(IpUtil.normalize(address));
         if (cached == null) {
             return Optional.empty();
         }
-        return current.policy().evaluate(cached.values().stream().map(Cached::result).toList())
+        return policy.evaluate(cached.values().stream().map(Cached::result).toList())
                 .map(verdict -> new ReputationVerdict(verdict.provider(), verdict.reason()));
     }
 

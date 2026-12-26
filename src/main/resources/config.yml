@@ -1,6 +1,6 @@
 # SimpMC-IPCheck 主配置
 # 配置版本：默认配置有改动时递增，插件启动时会自动迁移旧文件
-config-version: 3
+config-version: 4
 
 storage:
   # SQLite 数据库文件，位于插件数据目录
@@ -20,11 +20,32 @@ rules:
 registration:
   block-noncompliant: true
 
-# 国家/地区检查：只允许来自指定国家/地区的 IP 登录。
+# 各类违规的拦截开关：登录与注册分别控制
+# 登录 = 登录被拒 + 进服后的异步复核；注册 = 注册新账号被拒
+# proxy 代理 / public-proxy 公开代理 / vpn / tor
+# hosting：API 渠道的 hosting 标记 + 内置机房/IDC 网段库（两者合并受这一个开关控制）
+# country：属地不在 country.allowed 内
+enforcement:
+  login:
+    proxy: true
+    public-proxy: true
+    vpn: true
+    hosting: false
+    tor: true
+    country: true
+  register:
+    proxy: true
+    public-proxy: true
+    vpn: true
+    hosting: true
+    tor: true
+    country: true
+
+# 国家/地区检查：只允许来自指定国家/地区的 IP 登录 / 注册。
+# 是否启用由 enforcement.login.country / enforcement.register.country 控制。
 # 数据来自五大 RIR 的官方分配表（内置 200+ 国家/地区），离线判定，不产生请求。
 # 不在内置表中的地址视为「未知」，会被拦截。
 country:
-  enabled: true
   # ISO 3166-1 两位代码；默认只允许中国大陆
   allowed:
     - CN
@@ -113,12 +134,6 @@ reputation:
   kick-on-join: true
   # 两次请求的最小间隔（免费额度按天计算）
   request-interval-ms: 1000
-  # 命中哪些标记就拦截。hosting 默认关闭：不少正常玩家就在机房网络上
-  block-proxy: true
-  block-vpn: true
-  block-hosting: false
-  block-tor: true
-  block-public-proxy: true
 
   # 交叉校验：需要多少个渠道同时判定才拦截
   # 1 = 任一渠道命中即拦截（默认）；2 = 至少两家一致，可过滤单源误报

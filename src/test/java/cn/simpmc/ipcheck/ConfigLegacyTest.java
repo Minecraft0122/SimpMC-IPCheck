@@ -63,4 +63,49 @@ class ConfigLegacyTest {
                 """);
         assertEquals(List.of(1), config.blockAsns());
     }
+
+    @Test
+    void legacySwitchesBecomeLoginChecksAndRegistrationStartsStrict() throws Exception {
+        IpCheckConfig config = parse("""
+                reputation:
+                  block-proxy: true
+                  block-vpn: false
+                  block-hosting: false
+                  block-tor: true
+                  block-public-proxy: false
+                country:
+                  enabled: false
+                """);
+        IpCheckConfig.Checks login = config.enforcement().login();
+        assertTrue(login.proxy());
+        assertTrue(!login.vpn());
+        assertTrue(!login.hosting());
+        assertTrue(login.tor());
+        assertTrue(!login.publicProxy());
+        assertTrue(!login.country());
+        IpCheckConfig.Checks register = config.enforcement().register();
+        assertTrue(register.proxy() && register.vpn() && register.hosting() && register.tor()
+                && register.publicProxy() && register.country());
+    }
+
+    @Test
+    void enforcementSectionOverridesTheLegacySwitches() throws Exception {
+        IpCheckConfig config = parse("""
+                reputation:
+                  block-vpn: false
+                country:
+                  enabled: false
+                enforcement:
+                  login:
+                    vpn: true
+                    country: true
+                  register:
+                    vpn: false
+                    hosting: false
+                """);
+        assertTrue(config.enforcement().login().vpn());
+        assertTrue(config.enforcement().login().country());
+        assertTrue(!config.enforcement().register().vpn());
+        assertTrue(!config.enforcement().register().hosting());
+    }
 }
