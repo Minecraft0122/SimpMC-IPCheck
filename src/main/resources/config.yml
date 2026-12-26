@@ -1,6 +1,6 @@
 # SimpMC-IPCheck 主配置
 # 配置版本：默认配置有改动时递增，插件启动时会自动迁移旧文件
-config-version: 4
+config-version: 5
 
 storage:
   # SQLite 数据库文件，位于插件数据目录
@@ -15,10 +15,6 @@ rules:
   # 同时检查 AuthMe 记录的注册 IP（即首次登录用的 IP）
   # 首次登录的 IP 不合规时，即使当前 IP 正常也会被拦截
   check-registration-ip: true
-
-# 注册限制：不合规的 IP 不允许注册新账号（只影响新注册，已注册账号不受影响）
-registration:
-  block-noncompliant: true
 
 # 各类违规的拦截开关：登录与注册分别控制
 # 登录 = 登录被拒 + 进服后的异步复核；注册 = 注册新账号被拒

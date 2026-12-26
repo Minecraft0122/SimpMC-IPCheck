@@ -69,6 +69,16 @@ public final class ConfigMigrator {
             changed = true;
         }
 
+        // The old registration-wide switch is gone; enforcement.register.* decides
+        // what blocks a registration now. Drop the obsolete section from old files.
+        List<String> cleaned = withoutLegacyRegistration(userLines);
+        if (cleaned != userLines) {
+            userLines = cleaned;
+            userRanges = sectionRanges(userLines);
+            userKeys = userRanges.keySet();
+            changed = true;
+        }
+
         // Older versions kept ASN lists inside sections; when present, the code
         // still merges them, so do not append a default top-level list on top.
         boolean legacyAsns = hasChild(userLines, userRanges, "builtin", "block-asns")
@@ -332,6 +342,30 @@ public final class ConfigMigrator {
         List<String> kept = new ArrayList<>(lines.size());
         for (int index = 0; index < lines.size(); index++) {
             if (!drop.contains(index)) {
+                kept.add(lines.get(index));
+            }
+        }
+        return kept;
+    }
+
+    /** Removes the obsolete {@code registration.block-noncompliant} section. */
+    private static List<String> withoutLegacyRegistration(List<String> lines) {
+        int[] range = sectionRanges(lines).get("registration");
+        if (range == null || findChild(lines, range, "block-noncompliant") < 0) {
+            return lines;
+        }
+        int start = range[0];
+        while (start > 0 && lines.get(start - 1).trim().startsWith("#")) {
+            start--;
+        }
+        int end = range[1];
+        while (end > range[0] + 1
+                && (lines.get(end - 1).isBlank() || lines.get(end - 1).trim().startsWith("#"))) {
+            end--;
+        }
+        List<String> kept = new ArrayList<>(lines.size());
+        for (int index = 0; index < lines.size(); index++) {
+            if (index < start || index >= end) {
                 kept.add(lines.get(index));
             }
         }

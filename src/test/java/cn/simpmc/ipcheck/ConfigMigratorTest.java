@@ -35,13 +35,13 @@ class ConfigMigratorTest {
         assertTrue(migrated.indexOf("storage:") == migrated.lastIndexOf("storage:"));
         // New sections sit at their template position instead of at the file end.
         assertTrue(migrated.indexOf("storage:") < migrated.indexOf("rules:"));
-        assertTrue(migrated.indexOf("rules:") < migrated.indexOf("registration:"));
-        assertTrue(migrated.indexOf("registration:") < migrated.indexOf("country:"));
+        assertTrue(migrated.indexOf("rules:") < migrated.indexOf("enforcement:"));
+        assertTrue(migrated.indexOf("enforcement:") < migrated.indexOf("country:"));
         assertTrue(migrated.indexOf("country:") < migrated.indexOf("reputation:"));
         // The section's own comment block travels with it.
-        assertTrue(migrated.contains("# 注册限制"));
-        assertTrue(migrated.indexOf("# 注册限制") < migrated.indexOf("registration:"));
-        assertTrue(migrated.indexOf("registration:") < migrated.indexOf("# 国家/地区检查"));
+        assertTrue(migrated.contains("# 各类违规的拦截开关"));
+        assertTrue(migrated.indexOf("# 各类违规的拦截开关") < migrated.indexOf("enforcement:"));
+        assertTrue(migrated.indexOf("enforcement:") < migrated.indexOf("# 国家/地区检查"));
 
         try (InputStream bundled = Files.newInputStream(BUNDLED)) {
             assertFalse(ConfigMigrator.migrate(file, bundled));
@@ -117,6 +117,27 @@ class ConfigMigratorTest {
         assertTrue(register.contains("vpn: true"));
         assertTrue(register.contains("country: true"));
         assertTrue(migrated.indexOf("enforcement:") < migrated.indexOf("country:"));
+        try (InputStream bundled = Files.newInputStream(BUNDLED)) {
+            assertFalse(ConfigMigrator.migrate(file, bundled));
+        }
+    }
+
+    @Test
+    void removesTheObsoleteRegistrationSwitch() throws Exception {
+        Path file = directory.resolve("v4.yml");
+        Files.writeString(file, "enforcement:\n  login:\n    proxy: true\n    public-proxy: true\n"
+                + "    vpn: true\n    hosting: false\n    tor: true\n    country: true\n"
+                + "  register:\n    proxy: true\n    public-proxy: true\n    vpn: true\n"
+                + "    hosting: true\n    tor: true\n    country: true\n\n"
+                + "registration:\n  block-noncompliant: true\n\ncountry:\n  allowed:\n    - CN\n");
+        try (InputStream bundled = Files.newInputStream(BUNDLED)) {
+            assertTrue(ConfigMigrator.migrate(file, bundled));
+        }
+        String migrated = Files.readString(file);
+        assertFalse(migrated.contains("block-noncompliant"));
+        assertFalse(migrated.contains("registration:"));
+        assertTrue(migrated.contains("enforcement:"));
+        assertTrue(migrated.contains("country:"));
         try (InputStream bundled = Files.newInputStream(BUNDLED)) {
             assertFalse(ConfigMigrator.migrate(file, bundled));
         }

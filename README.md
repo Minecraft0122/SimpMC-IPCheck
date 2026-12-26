@@ -54,7 +54,7 @@
 ## 配置要点
 
 - `rules.check-registration-ip`：是否用 AuthMe 注册 IP 做历史校验（默认开）
-- `registration.block-noncompliant`：阻止不合规 IP 注册新账号（总开关，默认开；不影响已注册账号）。若启用了代理检测渠道而该 IP 的检测尚未完成（不是所有渠道都有缓存结果），也会暂缓注册并提示稍后再试，同时后台补查
+- `enforcement.register.*`：注册新账号时按类别拦截（不再有单独的注册总开关；全部设成 false 即等于关闭注册检查）。若启用了代理检测渠道而该 IP 的检测尚未完成，也会暂缓注册并提示稍后再试，同时后台补查
 - `enforcement.login.*` / `enforcement.register.*`：**登录与注册分别控制**的拦截开关，每项可选 `proxy` 代理、`public-proxy` 公开代理、`vpn`、`hosting`（API hosting 标记 + 内置机房/IDC 网段库）、`tor`、`country`（属地不在 `country.allowed` 内）。登录默认：proxy/vpn/tor/public-proxy/country 开、hosting 关；注册默认全部开
 - `country.allowed`：允许的国家/地区代码，默认只允许 `CN`（是否启用看 `enforcement.*.country`）
 - `builtin.block-providers`：内置离线查询库中默认拦截的数据源列表；`cloudflare` / `jdcloud` 默认不拦（CDN 边缘段）

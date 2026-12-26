@@ -35,7 +35,7 @@ public final class RegisterListener implements Listener {
             return;
         }
         IpCheckConfig config = plugin.config();
-        if (config == null || !config.registration().blockNoncompliant()) {
+        if (config == null) {
             return;
         }
         Player player = event.getPlayer();

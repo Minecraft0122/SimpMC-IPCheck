@@ -21,8 +21,8 @@ class ConfigTemplateTest {
     @Test
     void configTemplateLoads() {
         YamlConfiguration config = load("config.yml");
-        assertEquals(4, config.getInt("config-version"));
-        assertTrue(config.getBoolean("registration.block-noncompliant"));
+        assertEquals(5, config.getInt("config-version"));
+        assertFalse(config.contains("registration"));
         assertEquals("ipcheck.db", config.getString("storage.database-file"));
         assertTrue(config.getBoolean("rules.check-registration-ip"));
         assertFalse(config.contains("country.enabled"));
